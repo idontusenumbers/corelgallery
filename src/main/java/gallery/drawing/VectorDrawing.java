@@ -14,10 +14,18 @@ public final class VectorDrawing implements Drawing {
 
     public record Stop(double pos, int rgb) {}
 
-    /** kind: NONE, SOLID, LINEAR, RADIAL. For gradients, angleDeg is counter-clockwise from "left to right". */
-    public record Fill(Kind kind, int rgb, double angleDeg, List<Stop> stops) {
-        public enum Kind { NONE, SOLID, LINEAR, RADIAL }
+    /**
+     * A fill.  For gradients (CorelDRAW's fountain fills): {@code angleDeg} is counter-clockwise from "left to right";
+     * {@code pad} is the edge pad as a share (0..0.45) of the gradient at each end that stays the end colour (linear
+     * and radial only); {@code centreX}, {@code centreY} place the centre of a radial or conical fill as a share of the
+     * shape's bounding box (0.5, 0.5 = its middle; y down).
+     */
+    public record Fill(Kind kind, int rgb, double angleDeg, List<Stop> stops, double pad, double centreX, double centreY) {
+        /** CONICAL: the colour depends on the direction from the centre (see {@link #conicalPos}). */
+        public enum Kind { NONE, SOLID, LINEAR, RADIAL, CONICAL }
         public static final Fill NONE = new Fill(Kind.NONE, 0, 0, List.of());
+        public Fill(Kind kind, int rgb, double angleDeg, List<Stop> stops) { this(kind, rgb, angleDeg, stops, 0, 0.5, 0.5); }
+        public boolean isGradient() { return kind == Kind.LINEAR || kind == Kind.RADIAL || kind == Kind.CONICAL; }
         private static final Fill[] SOLID = new Fill[4096];   // recently used solid fills (immutable: sharing is safe)
         public static Fill solid(int rgb) {
             int h = (rgb ^ rgb >>> 12) & (SOLID.length - 1);
@@ -58,18 +66,111 @@ public final class VectorDrawing implements Drawing {
 
     // ---------------------------------------------------------------- gradient geometry (shared by all writers)
 
-    /** Linear gradient axis for a shape: {x0, y0, x1, y1}. */
+    /*
+     * Geometry as CorelDRAW draws fountain fills, from libcdr (LibreOffice's Corel importer) and checked against the
+     * previews Corel embedded in ~1,000 files: the edge pad trims both ends of a linear or radial blend; a radial or
+     * conical centre is offset as a share of the box; a radial blend reaches the box's farthest corner from its centre.
+     */
+
+    /** Linear gradient axis for a shape: {x0, y0, x1, y1}: the first stop at (x0, y0), the last at (x1, y1). */
     public static double[] linearAxis(Fill f, Rectangle2D b) {
         double a = Math.toRadians(f.angleDeg());
         double dx = Math.cos(a), dy = -Math.sin(a);               // y-up angle -> y-down vector
         double cx = b.getCenterX(), cy = b.getCenterY();
-        double half = (Math.abs(b.getWidth() * dx) + Math.abs(b.getHeight() * dy)) / 2;
+        double half = (Math.abs(b.getWidth() * dx) + Math.abs(b.getHeight() * dy)) / 2 * Math.max(1e-6, 1 - 2 * f.pad());
         return new double[]{cx - dx * half, cy - dy * half, cx + dx * half, cy + dy * half};
     }
 
-    /** Radial gradient: {cx, cy, r}. */
-    public static double[] radialCircle(Rectangle2D b) {
-        return new double[]{b.getCenterX(), b.getCenterY(), Math.max(1, Math.hypot(b.getWidth(), b.getHeight()) / 2)};
+    /** Radial gradient: {cx, cy, r}.  The first stop is at the circle, the last at the centre. */
+    public static double[] radialCircle(Fill f, Rectangle2D b) {
+        double[] c = centre(f, b);
+        double dx = Math.max(c[0] - b.getMinX(), b.getMaxX() - c[0]), dy = Math.max(c[1] - b.getMinY(), b.getMaxY() - c[1]);
+        return new double[]{c[0], c[1], Math.max(1, Math.hypot(dx, dy) * Math.max(1e-6, 1 - 2 * f.pad()))};
+    }
+
+    /** Centre of a radial or conical fill: {cx, cy}. */
+    public static double[] centre(Fill f, Rectangle2D b) {
+        return new double[]{b.getMinX() + f.centreX() * b.getWidth(), b.getMinY() + f.centreY() * b.getHeight()};
+    }
+
+    /**
+     * Conical fill: the blend position (0 = first stop, 1 = last) at a point seen from the centre at {@code deg}
+     * degrees (counter-clockwise, y up).  The last colour lies along the fill's angle, the first directly opposite, and
+     * the blend runs symmetrically down both sides.
+     */
+    public static double conicalPos(Fill f, double deg) {
+        double d = ((deg - f.angleDeg()) % 360 + 540) % 360 - 180;   // -180..180 from the fill's angle
+        return 1 - Math.abs(d) / 180;
+    }
+
+    /** The colour at blend position {@code pos} of the (normalized) stops: linear in RGB, the end colours beyond. */
+    public static int colourAt(List<Stop> st, double pos) {
+        if (pos <= st.get(0).pos()) return st.get(0).rgb();
+        for (int i = 0; i + 1 < st.size(); i++) {
+            Stop a = st.get(i), b = st.get(i + 1);
+            if (pos <= b.pos()) return mix(a.rgb(), b.rgb(), (pos - a.pos()) / Math.max(1e-9, b.pos() - a.pos()));
+        }
+        return st.get(st.size() - 1).rgb();
+    }
+
+    /** {@code c0} blended towards {@code c1} by {@code u} (0..1), per RGB channel, rounded. */
+    public static int mix(int c0, int c1, double u) {
+        int r = (int) Math.round(((c0 >> 16) & 255) + (((c1 >> 16) & 255) - ((c0 >> 16) & 255)) * u);
+        int g = (int) Math.round(((c0 >> 8) & 255) + (((c1 >> 8) & 255) - ((c0 >> 8) & 255)) * u);
+        int b = (int) Math.round((c0 & 255) + ((c1 & 255) - (c0 & 255)) * u);
+        return r << 16 | g << 8 | b;
+    }
+
+    /** A colour band of a gradient drawn as flat shapes: everything from {@code pos} on is at least this far along. */
+    public record Band(double pos, int rgb) {}
+
+    /**
+     * A gradient as flat colour bands, for formats without that kind of gradient: one band per 8-bit colour step (so no
+     * colour level is skipped).  The first band starts at -infinity (the first stop's colour, beyond the blend); each
+     * later band is drawn over the earlier ones and covers everything from its {@code pos} onwards.
+     */
+    public static List<Band> bands(List<Stop> st, double minWidth) {
+        List<Band> out = new ArrayList<>();
+        out.add(new Band(Double.NEGATIVE_INFINITY, st.get(0).rgb()));
+        for (int i = 0; i + 1 < st.size(); i++) {
+            double p0 = st.get(i).pos(), p1 = st.get(i + 1).pos();
+            int c0 = st.get(i).rgb(), c1 = st.get(i + 1).rgb();
+            int steps = 0;
+            for (int sh = 0; sh <= 16; sh += 8) steps = Math.max(steps, Math.abs(((c0 >> sh) & 255) - ((c1 >> sh) & 255)));
+            steps = (int) Math.max(1, Math.min(steps, (p1 - p0) / Math.max(minWidth, 1e-9)));
+            for (int k = 0; k < steps; k++) {
+                int c = mix(c0, c1, (k + 0.5) / steps);
+                if (c != out.get(out.size() - 1).rgb()) out.add(new Band(p0 + (p1 - p0) * k / steps, c));
+            }
+        }
+        Stop last = st.get(st.size() - 1);
+        if (last.rgb() != out.get(out.size() - 1).rgb()) out.add(new Band(last.pos(), last.rgb()));
+        return out;
+    }
+
+    /**
+     * The region of a conical fill whose blend position is at least {@code pos}: a wedge around the fill's angle,
+     * reaching {@code radius} from the centre (so make it reach past the shape).  Null when empty.
+     */
+    public static Path2D conicalWedge(Fill f, Rectangle2D b, double pos, double radius) {
+        double half = 180 * (1 - pos);                          // half the wedge's angle
+        if (half <= 0) return null;
+        double[] c = centre(f, b);
+        Path2D.Double p = new Path2D.Double();
+        if (half >= 180) {                                      // everything: a square round the centre
+            p.moveTo(c[0] - radius, c[1] - radius); p.lineTo(c[0] + radius, c[1] - radius);
+            p.lineTo(c[0] + radius, c[1] + radius); p.lineTo(c[0] - radius, c[1] + radius); p.closePath();
+            return p;
+        }
+        int n = Math.max(1, (int) Math.ceil(2 * half / 10));    // outer edge in <= 10 degree steps, outside the radius
+        double r = radius / Math.cos(Math.toRadians(2 * half / n / 2));
+        p.moveTo(c[0], c[1]);
+        for (int i = 0; i <= n; i++) {
+            double a = Math.toRadians(f.angleDeg() - half + 2 * half * i / n);
+            p.lineTo(c[0] + r * Math.cos(a), c[1] - r * Math.sin(a));
+        }
+        p.closePath();
+        return p;
     }
 
     /** Stops sorted, positions as 0..1 and strictly increasing (required by Java2D). */
@@ -103,8 +204,9 @@ public final class VectorDrawing implements Drawing {
         for (int i = 0; i < fr.length; i++) { fr[i] = (float) s.get(i).pos(); cl[i] = color(s.get(i).rgb()); }
         for (int i = 1; i < fr.length; i++) if (fr[i] <= fr[i - 1]) fr[i] = Math.min(1f, fr[i - 1] + 1e-4f);
         try {
+            if (f.kind() == Fill.Kind.CONICAL) return new ConicalPaint(f, b, st);
             if (f.kind() == Fill.Kind.RADIAL) {
-                double[] c = radialCircle(b);
+                double[] c = radialCircle(f, b);
                 // Corel's first stop is the outer edge for radial fills; Java2D's is the centre
                 Color[] rev = new Color[cl.length];
                 float[] rf = new float[fr.length];

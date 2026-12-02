@@ -536,7 +536,7 @@ public final class GalleryFrame extends JFrame {
         revealInTree(it);
         int serial = ++loadSerial;
         Exporter.Format cur = (Exporter.Format) formatBox.getSelectedItem();
-        if (!it.isVector() && (cur == Exporter.Format.SVG || cur == Exporter.Format.PDF || cur == Exporter.Format.EPS))
+        if (!it.isVector() && cur.vector)
             formatBox.setSelectedItem(Exporter.Format.PNG);   // bitmaps can't be exported as vectors
         StringBuilder sb = new StringBuilder(catalog.displayName(it)).append("  (").append(it.fileName()).append(")\n").append(it.sourceName()).append(" : ").append(it.path())
                 .append("\n").append(it.size()).append(" bytes");
@@ -667,10 +667,22 @@ public final class GalleryFrame extends JFrame {
         m.add(ql);
         m.addSeparator();
         JMenu exp = new JMenu("Export As");
+        java.util.Map<JMenuItem, Exporter.Format> expFormats = new java.util.HashMap<>();
+        Exporter.Format prev = null;
         for (Exporter.Format f : Exporter.Format.values()) {
+            if (startsGroup(f, prev)) {
+                if (prev != null) exp.addSeparator();
+                if (f.group() != null) {
+                    JMenuItem head = new JMenuItem(f.group());   // section heading, as macOS menus show them
+                    head.setEnabled(false);
+                    exp.add(head);
+                }
+            }
             JMenuItem mi = new JMenuItem(f.toString());
             mi.addActionListener(e -> doExport(f));
             exp.add(mi);
+            expFormats.put(mi, f);
+            prev = f;
         }
         m.add(exp);
         JMenuItem expSel = new JMenuItem("Export…");
@@ -680,13 +692,7 @@ public final class GalleryFrame extends JFrame {
             public void popupMenuWillBecomeVisible(javax.swing.event.PopupMenuEvent e) {
                 ClipartItem it = grid.getSelectedValue();
                 boolean vec = it != null && it.isVector();
-                for (Component c : exp.getMenuComponents()) {
-                    if (c instanceof JMenuItem mi) {
-                        String t = mi.getText();
-                        boolean needsVec = t.startsWith("SVG") || t.startsWith("PDF") || t.startsWith("EPS");
-                        mi.setEnabled(it != null && (vec || !needsVec));
-                    }
-                }
+                expFormats.forEach((mi, f) -> mi.setEnabled(it != null && (vec || !f.vector)));
             }
             public void popupMenuWillBecomeInvisible(javax.swing.event.PopupMenuEvent e) {}
             public void popupMenuCanceled(javax.swing.event.PopupMenuEvent e) {}
@@ -780,10 +786,15 @@ public final class GalleryFrame extends JFrame {
 
     private void doExport() { doExport((Exporter.Format) formatBox.getSelectedItem()); }
 
+    /** True when {@code f} is the first format of its group in the list ({@code prev} = the one before it, or null). */
+    private static boolean startsGroup(Exporter.Format f, Exporter.Format prev) {
+        return prev == null || !java.util.Objects.equals(f.group(), prev.group());
+    }
+
     private void doExport(Exporter.Format f) {
         ClipartItem it = grid.getSelectedValue();
         if (it == null) return;
-        int size = f == Exporter.Format.PDF || f == Exporter.Format.EPS ? 576 : 1024;
+        int size = f.physical() ? 576 : 1024;
         if (f == Exporter.Format.PNG) {
             JSpinner sp = new JSpinner(new SpinnerNumberModel(pngSize, 16, 16384, 64));
             JPanel p = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 4));

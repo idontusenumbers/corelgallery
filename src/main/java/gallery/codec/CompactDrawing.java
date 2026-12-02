@@ -197,8 +197,11 @@ public final class CompactDrawing implements Drawing {
         return path;
     }
 
-    /** Statistics for tests: {bytes held in the arrays (refs counted as 4), coordinates, segments, bytes of data used, shapes}. */
-    long[] stats() {
+    /**
+     * For the tools in {@code gallery.tools}: {bytes held in the arrays (refs counted as 4), coordinates, segments, bytes
+     * of data used, shapes}.
+     */
+    public long[] stats() {
         int segs = index[2 * n];
         int coordBytes = 0;
         if (n > 0) {

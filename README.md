@@ -17,7 +17,7 @@ Pure Java 17+ / Swing, no dependencies.
 
 1. Click **Add discs…** and choose the folder with GALLERY1M01–14.iso (scans take a minute per disc; results are cached in ~/.corelgallery).
 2. Type keywords. Corel's own keyword database (disc 1) is used, plus file/folder names. Terms are ANDed; `-word` excludes; `ext:ccx` filters by type.
-3. Select a thumbnail, pick SVG / PDF / EPS / PNG / original, **Export…**. You can also drag a thumbnail into Finder.
+3. Select a thumbnail, pick SVG / PDF / EPS / Adobe Illustrator / WMF / PNG / original, **Export…**. You can also drag a thumbnail into Finder.
 
 Supported: .ccx/.cmx vectors (own decoder), BMP/PNG/JPG/TIFF, and Corel .WI photos. Not yet: text objects inside CCX, .cdr/.wmf/.emf.
 
@@ -31,7 +31,7 @@ Output was verified pixel-identical to the DLL running natively-emulated on 10 s
 - **Tree** (left): folders merged across all discs, with counts for the current type filter. Click one to browse it; the search box narrows within it. The **Only in selected category** checkbox (top bar) controls this: checked = search just that folder and its sub-folders, unchecked = search everything. Clicking a folder turns it back on. While you type a search, the tree shows only folders that contain matches (counts are match counts) and expands them; clear the search to get the full tree back. Selecting an item in the grid expands the tree and highlights the folder it lives in (this doesn't change the search scope).
 - **Slider** (bottom right): thumbnail size.
 - **Quick Look**: select an item and press space (or double-click) for a full-window preview. Arrow keys browse, space/esc closes.
-- **Export**: choose a format and press Export. Only PNG asks for a size. SVG is written 1024 units wide, PDF/EPS 8 inches.
+- **Export**: choose a format and press Export. Only PNG asks for a size. See [Export formats](#export-formats) for what each format keeps.
 - **Long names:** Corel's `CATALOG.CFG` (folder titles) and `Longname.cfg` (file names, e.g. `Brefcse2.tif` = "Briefcase") are read when discs are scanned and cached in `~/.corelgallery/names.ser`. Long names show in the grid, Quick Look, tree and exports, and are searchable. Only disc 1 carries them (Frames, Objects); the clipart and photo folders (e.g. `Hallowee`, `China_~1`) have no longer names on the discs.
 - **Duplicates:** when the same picture exists in two formats (the .tif/.bmp pairs in disc 1's Objects folders) or on several discs (a few .jpg), only one copy is listed: vector, then .wi, .tif, .png, .jpg, .bmp. Corel's keywords from either copy are kept.
 - **Hide duplicates:** the same drawing often appears in several folders and on several discs (Bonus/Xtra, Misc/clipartN, NAxxxx vs named copies). On the first run the app reads the small preview bitmap (the `DISP` chunk) stored in every CCX file (about 40 s for all discs, with a progress bar in the status bar) and groups files whose previews look the same: same-named files may differ slightly (anti-aliasing, redrawn geometry), differently named files must be practically identical, recoloured copies are never merged, and differently named files in one folder (alphabet letters, calendar days, symbol sets) are never merged. From each group the copy with the smoothest geometry (most Bezier curves, then most shapes) is shown and the others are hidden. The result is cached in `~/.corelgallery/dupes.ser`. The checkbox "Hide duplicates (N)" in the top bar turns it on and off, the status line says how many were hidden from the current results, and the details panel of a shown item lists the copies hidden behind it.
@@ -39,6 +39,30 @@ Output was verified pixel-identical to the DLL running natively-emulated on 10 s
 - **Layout:** left column = category tree, with preview, details and export underneath; thumbnails fill the rest.
 - **Web art (GIF):** the ~830,000 GIFs on discs 2-6 (buttons, arrows, bullets, backgrounds, animations under `WEBART/ANIMATED`) have their own filter, "Web art (GIF)". They are kept in a compact separate index (`~/.corelgallery/webart.ser`, ~19 MB), so the normal "All types" list stays clipart and photos only. Searching and the folder tree work as usual (search "oval yellow", or `-term` to exclude). Animated GIFs play in the preview and in Quick Look; export them with "Original file from disc" to keep the animation (PNG gives the first frame), and dragging a GIF out copies the original. A few hundred GIFs (mostly arrows on disc 2) are zero-filled in the disc images themselves and show "blank in the disc image".
 - **Folder name translation:** Corel's folder names are abbreviated and inconsistent in case (`Helicopt`, `AIRCRAFT`, `Spec_occ`, `Hallowee`, or just `105000`). `src/main/resources/gallery/catalog/folder-names.tsv` (about 1,100 entries; plain text, easy to edit) maps them to readable titles (Helicopters, Aircraft, Special Occasions, Halloween, Lions). Lookup order: Corel's own `CATALOG.CFG`, then the table (full path, `parent/name`, `name`), then an automatic tidy-up (case, underscores, "Roman1" to "Roman 1"). The titles show in the tree and are searchable, so "helicopters" finds the `Helicopt` folder. Names were worked out from file names, Corel's keywords and sample images; the numeric photo folders (75) and the web-art button styles were all checked by eye. Edits take effect the next time the app starts (the search index is rebuilt at every start; no cache rebuild needed). An optional third column adds search keywords that are not shown (synonyms, singulars), e.g. `christma` → "xmas holiday".
+
+## Export formats
+
+Vector formats are available for vector clipart (CCX) only; photos and bitmaps can be exported as PNG or as the original file. Every export decodes the file again at full precision (thumbnails use a compact form, but exports never do).
+
+| Format | Size written | Curves | Gradients | Limitations | Notes |
+|---|---|---|---|---|---|
+| **SVG** | 1024 units on the longest side | Exact Béziers | Linear and radial: exact SVG gradients. Conical: wedges | Conical fills are not an editable gradient (SVG has no conical gradient) | Colours are exact sRGB hex values, so they look the same in every viewer. An outline drawn behind its fill is written as two paths, which every editor understands. Dragging a vector thumbnail out of the app exports SVG. |
+| **PDF** | 8 inches on the longest side | Exact Béziers | Linear and radial: exact PDF shadings. Conical: wedges | Colours are untagged RGB, so colour-managed viewers (e.g. macOS Preview) may show them slightly washed out | Transform written to 10 significant digits, colours to 4 decimals (every 8-bit level survives). Files are small and compressed. |
+| **EPS** | 8 inches on the longest side | Exact Béziers | Linear and radial: PostScript Level 3 shadings. Conical: wedges | Needs a PostScript Level 3 interpreter for gradients; output has not been checked in a viewer | Same drawing code and precision as PDF. |
+| **Adobe Illustrator** | 8 inches on the longest side | Exact Béziers | As PDF | Not tested in Illustrator itself | An `.ai` file has been a PDF since Illustrator 9, so this is the PDF export with an `.ai` name. Illustrator, Affinity and Inkscape open it. |
+| **WMF (lossy)** | 8 inches on the longest side | Flattened to straight segments (within ¼ unit on a 30,000-unit grid) | Flat colour bands, one per 8-bit colour step | No curves or gradients to edit: a gradient becomes dozens to hundreds of shapes. Files are larger (gradient-heavy drawings up to about 2 MB). Windows' own WMF renderer does not anti-alias | 16-bit Windows 3.x placeable metafile, for programs that read nothing newer (old Office, older Windows software). No visible difference at normal sizes. Bands overlap rather than abut, so no seams show in anti-aliasing viewers. |
+| **PNG** | Asks for the longest side in pixels (default 1024) | Rendered | Rendered | Raster: fixed resolution | Transparent background. Animated GIFs export their first frame. Copy (Cmd/Ctrl+C) puts the same image on the clipboard at the last size used. |
+| **Original file from disc** | As on the disc | — | — | `.ccx` needs software of the era (CorelDRAW 5–7 or libcdr-based tools); `.wi` photos can only be decoded with Corel's own codec, so the original is of little use elsewhere | Byte-for-byte copy. The only way to keep a GIF's animation. |
+
+**Limits shared by every format** (they come from the CCX decoder, so no export can recover them): text objects inside CCX files are not decoded yet, and neither are clipping regions; both occur in about 1% of the clipart, mostly maps and cards. Gradient geometry follows CorelDRAW's rules as LibreOffice's libcdr implements them, checked against the previews Corel embedded in each file; conical fills rest on the thinnest evidence.
+
+## Development tools
+
+`src/tools/java/gallery/tools` holds the tools used to work out the CCX format and check the decoder: a census of record types and fountain fill headers, a dump of one file's fills, scoring and contact sheets against the previews Corel embedded in every file, a disc inventory, and a pixel-for-pixel check of the thumbnail renderer. They are a separate Gradle source set, so they are not in the app jar. They read the catalog the app builds, so add your discs in the app first, then run one with
+
+    ./gradlew tool -Ptool=RecordCensus --args="20000"
+
+Each tool's class comment explains its arguments; STATUS.md lists them.
 
 ## License
 MIT, see [LICENSE](LICENSE). This covers the code only. Corel Gallery's artwork, keyword database and `swi32.dll` belong to Corel and are not included; the app reads them from your own discs.

@@ -23,23 +23,34 @@ import java.util.List;
 import java.util.Locale;
 import java.util.zip.DeflaterOutputStream;
 
-/** Writes a {@link Drawing} out as SVG, PDF, EPS (all true vector), PNG, or copies the original disc file. */
+/**
+ * Writes a {@link Drawing} out as SVG, PDF, EPS, Adobe Illustrator (all true vector: curves and gradients kept), WMF
+ * (vector; curves flattened and gradients banded, as the format requires), PNG, or copies the original disc file.
+ */
 public final class Exporter {
     private Exporter() {}
 
     public enum Format {
-        SVG("SVG (vector)", "svg"),
-        PDF("PDF (vector)", "pdf"),
-        EPS("EPS (vector)", "eps"),
-        PNG("PNG (raster)", "png"),
-        ORIGINAL("Original file from disc", "");
+        SVG("SVG", "svg", true),
+        PDF("PDF", "pdf", true),
+        EPS("EPS", "eps", true),
+        AI("Adobe Illustrator", "ai", true),
+        WMF("WMF (lossy)", "wmf", true),
+        PNG("PNG", "png", false),
+        ORIGINAL("Original file from disc", "", false);
 
         public final String label, ext;
-        Format(String label, String ext) { this.label = label; this.ext = ext; }
+        /** Needs vector art: not available for bitmaps. */
+        public final boolean vector;
+        Format(String label, String ext, boolean vector) { this.label = label; this.ext = ext; this.vector = vector; }
+        /** The heading this format is listed under in menus ("Vector" or "Raster"); null for the original file. */
+        public String group() { return this == ORIGINAL ? null : vector ? "Vector" : "Raster"; }
+        /** Formats whose size is a physical length in points rather than pixels. */
+        public boolean physical() { return this == PDF || this == EPS || this == AI || this == WMF; }
         @Override public String toString() { return label; }
     }
 
-    /** Export one catalog item. {@code size} = length of the longest side (px for SVG/PNG, pt for PDF/EPS). */
+    /** Export one catalog item. {@code size} = length of the longest side (px for SVG/PNG, pt for the others). */
     public static void exportItem(Catalog catalog, ClipartItem item, Format f, Path out, int size) throws Exception {
         if (f == Format.ORIGINAL) {
             Files.write(out, catalog.read(item));
@@ -55,6 +66,9 @@ public final class Exporter {
         switch (f) {
             case SVG -> Files.writeString(out, svg(v, size), StandardCharsets.UTF_8);
             case PDF -> Files.write(out, pdf(v, size));
+            // Illustrator files have been PDF files since Illustrator 9; Illustrator, Affinity and Inkscape open them
+            case AI -> Files.write(out, pdf(v, size));
+            case WMF -> Files.write(out, WmfWriter.write(v, size));
             case EPS -> Files.writeString(out, eps(v, size), StandardCharsets.ISO_8859_1);
             default -> throw new IllegalArgumentException("Unsupported format " + f);
         }
@@ -92,11 +106,19 @@ public final class Exporter {
         return s;
     }
 
+    /**
+     * A number written exactly enough for a transform (10 significant digits).  {@link #num}'s two decimals suit
+     * coordinates in drawing units, but not a scale factor such as 0.1152, which it would turn into 0.12.
+     */
+    private static String exact(double v) {
+        if (v == 0) return "0";
+        return new java.math.BigDecimal(v).round(new java.math.MathContext(10)).stripTrailingZeros().toPlainString();
+    }
+
     private static String hex(int rgb) { return String.format("#%06x", rgb & 0xFFFFFF); }
 
-    private static String rgb01(int rgb) {
-        return num(((rgb >> 16) & 255) / 255.0) + " " + num(((rgb >> 8) & 255) / 255.0) + " " + num((rgb & 255) / 255.0);
-    }
+    /** Colour as 0..1 components, with 4 decimals so every 8-bit level survives the round trip. */
+    private static String rgb01(int rgb) { return rgb01(rgb, 4); }
 
     private static String rgb01(int rgb, int digits) {
         return String.format(Locale.ROOT, "%." + digits + "f %." + digits + "f %." + digits + "f",
@@ -131,7 +153,7 @@ public final class Exporter {
         int gid = 0;
         for (VectorDrawing.Item it : v.items()) {
             VectorDrawing.Fill f = it.fill();
-            String fillAttr = "none";
+            String fillAttr = "none", conical = null;
             if (f.kind() == VectorDrawing.Fill.Kind.SOLID) {
                 fillAttr = hex(f.rgb());
             } else if (f.kind() != VectorDrawing.Fill.Kind.NONE) {
@@ -141,8 +163,16 @@ public final class Exporter {
                     fillAttr = hex(st.isEmpty() ? f.rgb() : st.get(0).rgb());
                 } else {
                     String id = "g" + (++gid);
-                    if (f.kind() == VectorDrawing.Fill.Kind.RADIAL) {
-                        double[] c = VectorDrawing.radialCircle(pb);
+                    if (f.kind() == VectorDrawing.Fill.Kind.CONICAL) {
+                        // no conical gradient in SVG: wedges clipped to the shape
+                        defs.append("<clipPath id=\"").append(id).append("\"><path d=\"").append(svgPath(it.path()))
+                                .append("\" clip-rule=\"evenodd\"/></clipPath>\n");
+                        StringBuilder g = new StringBuilder("<g clip-path=\"url(#").append(id).append(")\">\n");
+                        for (Wedge w : conicalWedges(f, pb))
+                            g.append("<path d=\"").append(svgPath(w.path())).append("\" fill=\"").append(hex(w.rgb())).append("\"/>\n");
+                        conical = g.append("</g>\n").toString();
+                    } else if (f.kind() == VectorDrawing.Fill.Kind.RADIAL) {
+                        double[] c = VectorDrawing.radialCircle(f, pb);
                         defs.append("<radialGradient id=\"").append(id).append("\" gradientUnits=\"userSpaceOnUse\" cx=\"")
                                 .append(num(c[0])).append("\" cy=\"").append(num(c[1])).append("\" r=\"").append(num(c[2])).append("\">");
                         // Corel's first stop is the outer edge; SVG's is the centre
@@ -171,6 +201,11 @@ public final class Exporter {
                 // the outline is painted first and the fill covers its inner half: two elements, which every editor understands
                 body.append("<path d=\"").append(d).append("\" fill=\"none\"").append(strokeAttrs).append("/>\n");
                 strokeAttrs = "";
+            }
+            if (conical != null) {
+                body.append(conical);
+                if (!strokeAttrs.isEmpty()) body.append("<path d=\"").append(d).append("\" fill=\"none\"").append(strokeAttrs).append("/>\n");
+                continue;
             }
             body.append("<path d=\"").append(d).append("\" fill=\"").append(fillAttr).append('"');
             if (f.kind() != VectorDrawing.Fill.Kind.NONE) body.append(" fill-rule=\"evenodd\"");
@@ -228,7 +263,7 @@ public final class Exporter {
     private static String shadingDict(VectorDrawing.Fill f, Rectangle2D pb, boolean level3Inline) {
         List<VectorDrawing.Stop> st = VectorDrawing.normalizedStops(f);
         if (f.kind() == VectorDrawing.Fill.Kind.RADIAL) {
-            double[] c = VectorDrawing.radialCircle(pb);
+            double[] c = VectorDrawing.radialCircle(f, pb);
             return "<< /ShadingType 3 /ColorSpace /DeviceRGB /Coords [" + num(c[0]) + " " + num(c[1]) + " 0 " + num(c[0]) + " " + num(c[1]) + " " + num(c[2])
                     + "] /Function " + functionDict(st, true) + " /Extend [true true] >>";
         }
@@ -238,8 +273,26 @@ public final class Exporter {
     }
 
     private static boolean isGradient(VectorDrawing.Fill f) {
-        return (f.kind() == VectorDrawing.Fill.Kind.LINEAR || f.kind() == VectorDrawing.Fill.Kind.RADIAL)
-                && VectorDrawing.normalizedStops(f).size() >= 2;
+        return f.isGradient() && VectorDrawing.normalizedStops(f).size() >= 2;
+    }
+
+    private record Wedge(Path2D path, int rgb) {}
+
+    /**
+     * A conical fill (which no output format has) as colour wedges, one per 8-bit colour step, to be clipped to the
+     * shape and drawn in order: each covers everything from its blend position on, over the ones before, so no seams
+     * show between them.
+     */
+    private static List<Wedge> conicalWedges(VectorDrawing.Fill f, Rectangle2D pb) {
+        double[] c = VectorDrawing.centre(f, pb);
+        double reach = 1 + Math.max(Math.hypot(Math.max(c[0] - pb.getMinX(), pb.getMaxX() - c[0]),
+                Math.max(c[1] - pb.getMinY(), pb.getMaxY() - c[1])), 1);
+        List<Wedge> out = new ArrayList<>();
+        for (VectorDrawing.Band band : VectorDrawing.bands(VectorDrawing.normalizedStops(f), 1e-3)) {
+            Path2D w = VectorDrawing.conicalWedge(f, pb, Math.max(0, band.pos()), reach);
+            if (w != null) out.add(new Wedge(w, band.rgb()));
+        }
+        return out;
     }
 
     private static int flatColour(VectorDrawing.Fill f) {
@@ -258,8 +311,8 @@ public final class Exporter {
         StringBuilder content = new StringBuilder();
         List<String> shadings = new ArrayList<>();
         // model is y-down: PDF y = (bottom - y) * s
-        content.append("q\n").append(num(s)).append(" 0 0 ").append(num(-s)).append(' ')
-                .append(num(-b.getX() * s)).append(' ').append(num((b.getY() + b.getHeight()) * s)).append(" cm\n");
+        content.append("q\n").append(exact(s)).append(" 0 0 ").append(exact(-s)).append(' ')
+                .append(exact(-b.getX() * s)).append(' ').append(exact((b.getY() + b.getHeight()) * s)).append(" cm\n");
         content.append("1 j 1 J\n");
         for (VectorDrawing.Item it : v.items()) {
             String path = pdfPath(it.path(), false);
@@ -269,7 +322,12 @@ public final class Exporter {
             boolean behind = pen != null && pen.behind();
             if (behind) content.append(strokeOps);
             if (f.kind() != VectorDrawing.Fill.Kind.NONE) {
-                if (isGradient(f)) {
+                if (isGradient(f) && f.kind() == VectorDrawing.Fill.Kind.CONICAL) {
+                    content.append("q\n").append(path).append("W* n\n");
+                    for (Wedge w : conicalWedges(f, it.path().getBounds2D()))
+                        content.append(rgb01(w.rgb())).append(" rg\n").append(pdfPath(w.path(), false)).append("f\n");
+                    content.append("Q\n");
+                } else if (isGradient(f)) {
                     shadings.add(shadingDict(f, it.path().getBounds2D(), false));
                     content.append("q\n").append(path).append("W* n\n/Sh").append(shadings.size()).append(" sh\nQ\n");
                 } else {
@@ -327,8 +385,8 @@ public final class Exporter {
         sb.append("%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 ").append(pw).append(' ').append(ph).append('\n')
                 .append("%%HiResBoundingBox: 0 0 ").append(num(b.getWidth() * s)).append(' ').append(num(b.getHeight() * s)).append('\n')
                 .append("%%LanguageLevel: 3\n%%Creator: Corel Gallery\n%%EndComments\n");
-        sb.append("gsave\n[").append(num(s)).append(" 0 0 ").append(num(-s)).append(' ').append(num(-b.getX() * s)).append(' ')
-                .append(num((b.getY() + b.getHeight()) * s)).append("] concat\n1 setlinejoin 1 setlinecap\n");
+        sb.append("gsave\n[").append(exact(s)).append(" 0 0 ").append(exact(-s)).append(' ').append(exact(-b.getX() * s)).append(' ')
+                .append(exact((b.getY() + b.getHeight()) * s)).append("] concat\n1 setlinejoin 1 setlinecap\n");
         for (VectorDrawing.Item it : v.items()) {
             String path = pdfPath(it.path(), true);
             VectorDrawing.Fill f = it.fill();
@@ -338,7 +396,12 @@ public final class Exporter {
             boolean behind = pen != null && pen.behind();
             if (behind) sb.append(strokeOps);
             if (f.kind() != VectorDrawing.Fill.Kind.NONE) {
-                if (isGradient(f)) {
+                if (isGradient(f) && f.kind() == VectorDrawing.Fill.Kind.CONICAL) {
+                    sb.append("gsave newpath\n").append(path).append("eoclip newpath\n");
+                    for (Wedge w : conicalWedges(f, it.path().getBounds2D()))
+                        sb.append(rgb01(w.rgb())).append(" setrgbcolor\nnewpath\n").append(pdfPath(w.path(), true)).append("fill\n");
+                    sb.append("grestore\n");
+                } else if (isGradient(f)) {
                     sb.append("gsave newpath\n").append(path).append("eoclip newpath\n")
                             .append(shadingDict(f, it.path().getBounds2D(), true)).append(" shfill\ngrestore\n");
                 } else {

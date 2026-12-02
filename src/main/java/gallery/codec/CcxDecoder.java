@@ -27,6 +27,9 @@ import java.util.zip.Inflater;
  *     -9 BeginPage (bbox)   -67 PolyCurve   (-11/-12 layer, -13/-14 group, -10 EndPage: ignored)
  *   PolyCurve payload: u8 mask (1=fill, 2=outline)
  *     fill:    u16 type; 1 uniform = u16 colour, u16 screen; 2 fountain = 18 header bytes, u16 n, n x (u16 colour, u16 pos%)
+ *              fountain header (as libcdr reads it): u16 type (0 linear, 1 radial, 2 conical, 3 square), u16 screen,
+ *              u16 edge pad %, s16 angle (tenths of a degree), 2 bytes, s16 centre x %, s16 centre y % (of the box,
+ *              y up), u16 steps, u16 blend mode (0 two-colour, 3 custom)
  *     outline: u16 outline index
  *     u16 n, n x (s16 x, s16 y), n x u8 node type, 4 x s16 bbox   (record padded to even length)
  *     node type: bits 0xC0 = 00 move, 40 line, 80 cubic start (+ two 0xC0 points), 08 = closed subpath
@@ -357,8 +360,10 @@ public final class CcxDecoder {
                 }
                 case 2 -> {
                     if (q + 20 > end) return;
-                    long kind = u32(d, q + 2);
-                    double angle = s32(d, q + 6) / 10.0;
+                    int type = u16(d, q) & 0xFF;
+                    double pad = Math.min(45, u16(d, q + 4)) / 100.0;
+                    double angle = s16(d, q + 6) / 10.0;
+                    double centreX = 0.5 + s16(d, q + 10) / 100.0, centreY = 0.5 - s16(d, q + 12) / 100.0;
                     q += 18;
                     int ns = u16(d, q);
                     q += 2;
@@ -367,10 +372,19 @@ public final class CcxDecoder {
                     for (int i = 0; i < ns; i++)
                         stops.add(new VectorDrawing.Stop(u16(d, q + 4 * i + 2), colour(cols, u16(d, q + 4 * i))));
                     q += 4 * ns;
-                    boolean radial = kind == 2 || kind == 4;     // 1 linear, 2 radial, 3 conical, 4 square
+                    // a few two-colour blends store both positions as 0: the blend runs from one colour to the other
+                    if (ns == 2 && stops.get(1).pos() <= stops.get(0).pos())
+                        stops.set(1, new VectorDrawing.Stop(100, stops.get(1).rgb()));
+                    if (ns == 2 && stops.get(0).pos() >= 100) stops.set(0, new VectorDrawing.Stop(0, stops.get(0).rgb()));
+                    // square fills (not seen on these discs) are drawn as radial ones
+                    VectorDrawing.Fill.Kind k = switch (type) {
+                        case 1, 3 -> VectorDrawing.Fill.Kind.RADIAL;
+                        case 2 -> VectorDrawing.Fill.Kind.CONICAL;
+                        default -> VectorDrawing.Fill.Kind.LINEAR;
+                    };
+                    if (k == VectorDrawing.Fill.Kind.CONICAL) pad = 0;   // CorelDRAW has no edge pad for conical fills
                     fill = stops.isEmpty() ? VectorDrawing.Fill.NONE
-                            : new VectorDrawing.Fill(radial ? VectorDrawing.Fill.Kind.RADIAL : VectorDrawing.Fill.Kind.LINEAR,
-                            stops.get(0).rgb(), angle, stops);
+                            : new VectorDrawing.Fill(k, stops.get(0).rgb(), angle, stops, pad, centreX, centreY);
                 }
                 default -> { return; }                       // unknown fill type: skip the shape
             }

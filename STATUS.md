@@ -11,9 +11,21 @@ Last updated 2026-11-17. Development notes: design decisions, measurements and k
   and small probe programs compiled against `build/classes/java/main` that launch `Main` on a full catalog (all 14
   discs, 128,103 items in the default vector view), scroll the grid from a Swing timer and measure frame gaps, GC pauses
   (GC MXBean), per-thread allocation (ThreadMXBean) and JFR allocation samples (drop each thread's first sample: it
-  carries all allocation since before the recording). `-Dsun.java2d.uiScale=2` simulates a Retina screen. The probes are
-  not in the repo; recreate as needed. Scrolling from a timer is not the same as a real mouse drag (on macOS that goes
-  through the main thread).
+  carries all allocation since before the recording). `-Dsun.java2d.uiScale=2` simulates a Retina screen. Those scroll
+  probes are not in the repo; recreate as needed. Scrolling from a timer is not the same as a real mouse drag (on macOS
+  that goes through the main thread).
+- Decoding tools: `src/tools/java/gallery/tools` (own Gradle source set `tools`, not in the app jar; `./gradlew build`
+  compiles them). Run with `./gradlew tool -Ptool=<Class> --args="..."` (quote paths with spaces inside --args). They read
+  the catalog in ~/.corelgallery, so add the discs in the app first. `RawCmx` reads records independently of the decoder.
+  - `RecordCensus`: counts instruction codes and fountain header fields over a sample (found the misread header, text
+    and clipping records).
+  - `FillDump <path suffix>`: one file's decoded fills beside its raw fountain headers.
+  - `PreviewSheet <type|any> <out.png>`: Corel's embedded previews next to our renders.
+  - `PreviewScore`: scores gradients against the previews (run before/after gradient changes; 29.2 at 2026-12-02).
+  - `GradientHypotheses`: scores alternative fountain rules against the previews (the evidence for the current ones).
+  - `PreviewFraming`: how Corel framed the previews (fitted, centred, no margin).
+  - `DiscInventory <iso folder>`: file types on the discs, incl. skipped folders; looks for reference vector files.
+  - `ThumbnailCheck`: compact thumbnail art vs the full decoder, pixel for pixel, plus memory per drawing.
 - Packages (split 2026-11-17; dependencies only point down this list, no cycles):
   - `gallery.source`: `Source` (+ reusable `Source.Buffer`), `IsoSource`, `FolderSource` (readers).
   - `gallery.drawing`: `Drawing`, `VectorDrawing`, `AnimatedImage` (the format-neutral model).
@@ -22,7 +34,8 @@ Last updated 2026-11-17. Development notes: design decisions, measurements and k
   - `gallery.catalog`: `Catalog` (index, search, tree, names, dupes API), `ClipartItem`, `CorelIndex` (SEARCH.LST/IDX
     keywords), `WebArt`, `Duplicates`, `DrawingLoader` (loads an item via the catalog; here rather than in codec to avoid
     a cycle).
-  - `gallery.export`: `Exporter` (SVG/PDF/EPS/PNG/original; `Exporter.render` makes a transparent ARGB image).
+  - `gallery.export`: `Exporter` (SVG/PDF/EPS/AI/PNG/original; `Exporter.render` makes a transparent ARGB image),
+    `WmfWriter` (WMF).
   - `gallery.ui`: `GalleryFrame` (all UI), `ThumbnailCache`, `AppIcon`.  `gallery.Main` is the entry point.
   Only the members other packages need were made public (loadAppIcon, GifReader + read, AnimatedImage constructor,
   VectorDrawing.paint, CcxDecoder.decodeCompact, CompactDrawing).
@@ -41,7 +54,7 @@ Last updated 2026-11-17. Development notes: design decisions, measurements and k
 - Reads the 14 ISOs directly (ISO9660/Joliet). 216,625 clipart/photo files in the main index (~152.8K ccx, ~60.2K wi,
   ~3.5K jpg) + 829,032 GIFs in the separate web-art store. Full scan ~7 s. Box claims 1M items = 216.6K + 829K GIFs.
 - Corel's own keyword DB (Gallery/Programs/SEARCH.LST + SEARCH.IDX on disc 1): 133,257 files, 21,775 keywords.
-- Own CCX decoder, exports SVG / PDF / EPS / PNG / original file. .WI photos decode via the Java x86 interpreter.
+- Own CCX decoder, exports SVG / PDF / EPS / AI / WMF / PNG / original file. .WI photos decode via the Java x86 interpreter.
 - GUI layout: top bar = search field, type filter, **"Only in selected category"** checkbox (off = search everything),
   **"Hide duplicates (N)"** checkbox, Add discs…, Report…. Left column: category tree (leaf nodes use the folder icon too)
   with preview, details and export panel under it. Middle: thumbnail grid. Bottom: status line, duplicate progress bar,
@@ -56,8 +69,21 @@ Last updated 2026-11-17. Development notes: design decisions, measurements and k
   handler: SVG/PNG/original GIF temp file), Quick Look, Export As > each format (vector formats disabled for bitmaps) and
   Export…. `doExport(Format)` is shared with the Export button.
 - Drag-out of a result exports SVG (vector) / PNG (bitmap) / original (GIF) to a temp file.
-- Export asks a size only for PNG (SVG 1024 units, PDF/EPS 576 pt); format auto-switches to PNG for bitmaps and Original
+- Export asks a size only for PNG (SVG 1024 units, PDF/EPS/AI/WMF 576 pt); format auto-switches to PNG for bitmaps and Original
   for animated GIFs.
+- Export formats are grouped Vector / Raster in the Export As submenu (disabled heading items, separators); the
+  export panel's drop-down is a plain JComboBox listing the formats in that order. `Format.vector` / `group()` /
+  `physical()` describe the formats.
+- AI = the PDF writer's output with an .ai name: Illustrator files are PDF since AI 9, and Illustrator, Affinity and
+  Inkscape open them. PDF/EPS write the transform with 10 significant digits (`exact`) and colours with 4 decimals; before
+  2026-12-02 the scale was rounded to 2 decimals (0.1152 -> 0.12: drawings ~4% too large and shifted) and colours to
+  2 decimals.
+- WMF (`WmfWriter`): placeable WMF, drawing mapped to 30,000 units on its longest side, curves flattened to 0.25 unit,
+  even-odd fills (POLYPOLYGON, null pen), outlines as POLYLINEs with round joins/caps before or after the fill. Gradients:
+  one band per 8-bit colour step, each the shape intersected (`Area`) with everything from the band's start onwards
+  (half-plane / disc), drawn in order so later bands paint over earlier ones. Abutting bands showed seams/moire in
+  anti-aliasing viewers. Checked with Inkscape 1.4 on 30 drawings (10 plain, 10 linear, 10 radial): WMF and AI renders
+  match the app's own render about as closely as each other; largest WMF 2.3 MB, slowest 0.1 s.
 - Long names: `CATALOG.CFG` ("folder,Title", disc roots) and `Longname.cfg` ("file,Long name[,nums]") read at scan time,
   cached in ~/.corelgallery/names.ser. Only disc 1 has them.
 - Folder titles: `folder-names.tsv` (~1,100 entries, key = lower-case name, `parent/name` or full path) then
@@ -153,8 +179,24 @@ BIRD669, CORALRFF, OWL_MOON, romn0017): mean abs diff 1.3–3.5 of 255. File = R
 3. CMYK->RGB: R = 255*(1−C−K), clamped at 0.
 4. 'proc' chunks (EASTEG02, disc 9 Clipart/AFRICA/Eastereg) hold the real shapes; decoder descends into them and frames
    by the union of item bounds. Untested how many files use proc.
-rotl entries (12 B): [running id, 1, colour idx, 1, pen idx, 1]. Fountain header (18 B): u16 0, u32 kind, s32 angle*10,
-then 8 bytes unknown.
+rotl entries (12 B): [running id, 1, colour idx, 1, pen idx, 1].
+
+## Fountain fills (fixed 2026-12-02)
+Header (18 B), as libcdr (LibreOffice's Corel importer, CMXParser::readFill) reads it: u16 type (0 linear, 1 radial,
+2 conical, 3 square), u16 screen, u16 edge pad %, s16 angle (0.1 deg), 2 bytes, s16 centre x %, s16 centre y % (share of
+the box, y up), u16 steps, u16 blend mode (0 two-colour, 3 custom; no rainbow seen). The old decoder took the screen word
+as the type (folding in the pad), so radial fills with a pad and all conical fills were drawn linear, and pad and centre
+were ignored. Geometry (`VectorDrawing.linearAxis/radialCircle/centre/conicalPos`): pad trims both ends of linear and
+radial blends; radial = circle at the offset centre reaching the box's farthest corner, times (1 - 2 pad); conical = last
+colour along the angle, first opposite, symmetric both sides, no pad; square (never seen) drawn radial. A few two-colour
+fills store both stop positions as 0: treated as 0..100.
+How it was checked: no Corel exports exist on the discs, and Inkscape's libcdr would not open CCX, so each file's own DISP
+preview (Corel's 96x96 render) was the reference, scored on gradient pixels only (3x3 blur against dithering) and only for
+files whose preview matches us elsewhere (many previews are broken: palette shifts, objects drawn solid navy). Results:
+radial 46.1 -> 36.6, padded fills 30.5 -> 28.3, all gradient files 30.1 -> 29.2 (mean abs error, 0-255). Conical (61
+files): mirrored 22.0 vs as-linear 22.9 vs other sweeps 23.2-23.6 — the weakest evidence. Viewer: `ConicalPaint` (per
+pixel, 1,024-entry colour table). Exports: conical has no equivalent in SVG/PDF/EPS, so it is written as wedges (one per
+8-bit colour step, each over the last, clipped to the shape); WMF the same. Linear/radial stay true gradients.
 
 ## .WI photos — via Java x86 interpreter
 `57 49 04 01` header + wavelet bitstream; decoder is `Gallery/Programs/swi32.dll` (disc 1), run by `X86Vm` (~700 lines,
@@ -164,8 +206,8 @@ Python/unicorn oracle on 9 samples; ~0.4–0.6 s per photo. Output RGB top-down,
 odd widths untested). A pure algorithm port stays optional.
 
 ## Not done / ideas
-- Radial gradients approximate (centre/extent); fountain offsets and edge pad ignored. Text records in CCX; .cdr/.wmf/.emf
-  input; EPS output unviewed.
+- Text records in CCX (codes -70..-73, -98..-102, ~1.1% of files, mostly maps and cards) and clipping regions (-65/-85,
+  same files); .cdr/.wmf/.emf input; EPS output unviewed.
 - Untested: portrait/odd-width WI.
 - Possible follow-ups: multi-select copy/export; copy as SVG text; more duplicate recall for differently named files;
   per-folder "hide duplicates" explanation in UI.
