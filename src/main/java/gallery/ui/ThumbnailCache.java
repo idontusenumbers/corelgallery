@@ -4,6 +4,7 @@ import gallery.catalog.Catalog;
 import gallery.catalog.ClipartItem;
 import gallery.catalog.DrawingLoader;
 import gallery.codec.CcxDecoder;
+import gallery.codec.CompactDrawing;
 import gallery.drawing.Drawing;
 import gallery.source.Source;
 
@@ -25,8 +26,9 @@ import java.util.function.Consumer;
  *     drawn at, so a bitmap is never enlarged unless the original itself is smaller);</li>
  * <li><b>rasters</b>, for the part of the window nearest the visible cells: the art drawn at the thumbnail size.</li>
  * </ul>
- * Rasters come from a pool and are reused, and render threads decode with reusable buffers, so scrolling makes very
- * little garbage, and so few GC pauses.
+ * Rasters come from a pool and are reused, vector art's arrays go back to {@link CompactDrawing}'s pool when it leaves
+ * the window, and render threads decode with reusable buffers, so scrolling makes very little garbage, and so few GC
+ * pauses.
  * <p>
  * Threads: the entry table and each entry's raster belong to the UI thread ({@link #setWindow}, {@link #get}, and
  * results, which are published through the {@code ui} executor).  Render threads take work from a task list under
@@ -142,6 +144,7 @@ public final class ThumbnailCache {
                 it.remove();
                 e.live = false;
                 dropRaster(e);
+                synchronized (lock) { if (!e.busy) releaseArt(e); }   // else the render thread does it when done
             } else if (!e.wantRaster) {
                 dropRaster(e);
             }
@@ -244,11 +247,24 @@ public final class ThumbnailCache {
                 } catch (Throwable t) {
                     e.art = BROKEN;
                 } finally {
-                    synchronized (lock) { e.busy = false; }
+                    synchronized (lock) {
+                        e.busy = false;
+                        if (!e.live) releaseArt(e);   // left the window while we worked on it
+                    }
                 }
             }
         } catch (InterruptedException ignored) {
         }
+    }
+
+    /**
+     * Under {@code lock}, for an entry that has left the table and that no render thread is using: returns its vector
+     * art's arrays to the pool.  Safe to call twice.
+     */
+    private static void releaseArt(Entry e) {
+        Drawing art = e.art;
+        e.art = null;
+        if (art instanceof CompactDrawing c) c.recycle();
     }
 
     /** UI thread: installs a finished raster, unless the window or size has moved on meanwhile. */

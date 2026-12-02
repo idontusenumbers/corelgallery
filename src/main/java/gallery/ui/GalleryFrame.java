@@ -29,9 +29,9 @@ import java.util.List;
 public final class GalleryFrame extends JFrame {
     private static final int THUMB_MIN = 64, THUMB_MAX = 256, THUMB_DEFAULT = 128;
     /** Pages of thumbnails prepared (decoded) ahead of the visible page, in the direction of scrolling. */
-    private static final int PRELOAD_PAGES = 20;
+    private static final int PRELOAD_PAGES = 40;
     /** Pages just scrolled past whose decoded art stays cached (never more than the pages ahead). */
-    private static final int KEEP_PAST_PAGES = 20;
+    private static final int KEEP_PAST_PAGES = 40;
     /** Of those, the pages nearest the visible one (ahead, and behind) that are also kept drawn, ready to show. */
     private static final int RASTER_AHEAD_PAGES = 2, RASTER_BEHIND_PAGES = 2;
     /** Remembers the folder last chosen in "Add discs…" so the chooser opens there next time. */

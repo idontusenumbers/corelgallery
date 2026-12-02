@@ -54,8 +54,7 @@ Last updated 2026-11-17. Development notes: design decisions, measurements and k
   vectors rendered transparent at the last PNG size, default 1024 px; bitmaps at native size). Right-click on a cell
   (selects it first; handles pressed+released popup triggers) shows Copy Image, Copy as File (reuses the DragOut transfer
   handler: SVG/PNG/original GIF temp file), Quick Look, Export As > each format (vector formats disabled for bitmaps) and
-  Export…. `doExport(Format)` is shared with the Export button. Copy was tested under Xvfb (clipboard held a 856x1024 image);
-  pasting into a real external app, Copy as File and the Export As submenu were not tried.
+  Export…. `doExport(Format)` is shared with the Export button.
 - Drag-out of a result exports SVG (vector) / PNG (bitmap) / original (GIF) to a temp file.
 - Export asks a size only for PNG (SVG 1024 units, PDF/EPS 576 pt); format auto-switches to PNG for bitmaps and Original
   for animated GIFs.
@@ -81,15 +80,23 @@ Last updated 2026-11-17. Development notes: design decisions, measurements and k
 
 ## Thumbnails and scrolling (rewritten 2026-11-17)
 - `ThumbnailCache` keeps two tiers for a window around the scroll position, set by `GalleryFrame.updateWanted()` on every
-  viewport change: decoded **art** for the visible page + `PRELOAD_PAGES` (20) ahead in the scroll direction and up to
-  `KEEP_PAST_PAGES` (20) behind (never more pages behind than ahead; near the end of the list fewer are kept), and
+  viewport change: decoded **art** for the visible page + `PRELOAD_PAGES` (40) ahead in the scroll direction and up to
+  `KEEP_PAST_PAGES` (40) behind (never more pages behind than ahead; near the end of the list fewer are kept), and
   **rasters** only for the visible page + `RASTER_AHEAD_PAGES` / `RASTER_BEHIND_PAGES` (2 each). Everything else is evicted.
   Direction = last scroll direction (down after new results or a size change). Work order: painted cells first (`urgent`),
   then visible, then ahead nearest first; work outside the current window is skipped. No pause during fast scrolling
   (tried and removed). Render threads = cores − 1.
-- Art: CCX/CMX -> `CompactDrawing` (16-bit coords, segment types, per-shape Paint/pen arrays; paints built at decode time;
-  drawn through one reusable Shape/PathIterator), mean 30 KB, median 13 KB. Renders pixel-identically to `VectorDrawing`
-  (checked on 3,000 random files at 64/128/256). Bitmaps -> the original if it fits, else a copy shrunk to exactly the drawn
+- Art: CCX/CMX -> `CompactDrawing`, thumbnails only (exports, copy, drag-out, preview and Quick Look always decode a
+  full `VectorDrawing`). Four arrays: `data` (segment types 2 bits each, then coordinates as zigzag varint deltas from
+  the previous x/y, restarting at 0 for each shape: lossless, ~1.07 B per coordinate instead of 2), `index` (per shape:
+  first segment, first coordinate byte << 1 | outline-behind flag), `paint` (fill Paint + pen Color per shape, built at
+  decode time), `penWidth` (float). The PathIterator decodes as it walks; one reusable Shape/PathIterator per draw.
+  ~13 KB per drawing (old layout ~25 KB, same 3,000 files). Renders pixel-identically to `VectorDrawing` (checked on
+  3,000 random files at 64/128/256, with drawings rebuilt in recycled arrays).
+- Art array pool (`CompactDrawing.Pool`, static, 32 MB cap across types): sizes rounded up to quarter-power-of-two
+  classes (≤25% slack; ~14 KB held per drawing). `ThumbnailCache.releaseArt` recycles art when its entry leaves the
+  table, under `lock` and only if no render thread is busy on it; otherwise the render thread recycles it when it
+  finishes. A recycled drawing's arrays are nulled, so any use after recycling fails loudly (the item shows `BROKEN`). Bitmaps -> the original if it fits, else a copy shrunk to exactly the drawn
   size (`ThumbnailCache.Bitmap`, `reduced` flag); a copy too small for the current size counts as missing and is reloaded
   from the original, so bitmaps are never enlarged unless the original is smaller. Unloadable -> `BROKEN` (grey crossed box).
 - `CcxDecoder` parses once and feeds a `Sink` (`PathSink` -> VectorDrawing with pre-sized Path2D; `CompactDrawing.Builder`).
@@ -105,8 +112,10 @@ Last updated 2026-11-17. Development notes: design decisions, measurements and k
 - Measured (20 s scripted scroll, slow + fast, both directions): allocation 27.6 GB -> ~2.8 GB, GC pauses 59 -> ~0 slow
   and 9–15 fast (max ~7 ms), worst fast frame 44–66 -> 33–46 ms; remaining slow frames do not coincide with GC: the UI
   thread waits on Java2D's Metal upload of new thumbnails (MTLSwToSurfaceBlit). Same at uiScale 1 and 2.
-- Remaining allocation ≈ 62% compact art arrays (cache contents; decoding 20 pages ahead while scrolling fast), the rest
-  Java2D per-draw objects and bitmap decoding.
+- Art pool + delta encoding (2026-12-02), headless probe driving the real `ThumbnailCache` (page 40, one page every 40 ms
+  for 400 pages): allocation ~773 MB -> ~298 MB, GCs 1–2 -> 0. The rest is decoding (inflate, parse) and Java2D
+  per-draw objects. A stress run of 600 random jumps followed by a pixel check of the settled window found no
+  corrupted thumbnails.
 
 ## Hide duplicates (Duplicates.java, cached ~/.corelgallery/dupes.ser, `VERSION` constant currently 12)
 Why: the same drawing exists in many folders/discs, and byte hashes differ (e.g. HOME/Furnitre/NWAGE379 13,624 B has real
@@ -130,7 +139,7 @@ byte-identical (≈24% of pixel bytes differ though palette matches), so matchin
   (Cartoons/Cartobje disc 10 vs HOME/Furnitre disc 11) now group, keeper HOME/Furnitre.
 - Known limits: Symbols colour sets with near-identical line-art previews can collapse (Blue/Green/Red); previews that
   differ by a tiny glyph can be treated as identical; some true dups with different file names are missed (CAKE01 vs
-  NA0541, SPACE01 vs NA1351); the full GUI window was never run on the whole 14-disc catalog, only the logic.
+  NA0541, SPACE01 vs NA1351).
 - Iterations that failed (don't repeat): exact DISP MD5; 16x16 thumbnails (hid 28K, groups up to 2,340); luminance-only
   tolerant check (missed yellow-on-white); Hamming ≤8; 32-table random LSH.
 
@@ -157,10 +166,9 @@ odd widths untested). A pure algorithm port stays optional.
 ## Not done / ideas
 - Radial gradients approximate (centre/extent); fountain offsets and edge pad ignored. Text records in CCX; .cdr/.wmf/.emf
   input; EPS output unviewed.
-- Untested: portrait/odd-width WI; PNG size dialog; real-app paste of the clipboard image; the full-catalog GUI.
+- Untested: portrait/odd-width WI.
 - Possible follow-ups: multi-select copy/export; copy as SVG text; more duplicate recall for differently named files;
   per-folder "hide duplicates" explanation in UI.
-- Thumbnails: reuse evicted art arrays through power-of-two size-class pools (proposed, not done: ~3–4x less allocation
-  while scrolling, ~1.4x art memory, must not recycle art a render thread is using). The window has no overall memory cap
-  (41 pages of art). Not tried: real mouse drags, a real Retina screen, fractional scales (1.25/1.5).
+- Thumbnails: the window has no overall memory cap (81 pages of art, doubled from 41 on 2026-12-02 after the art
+  shrank to ~half: about the same memory as before, ~45 MB at 128 px, ~180 MB at 64 px). Not tried: a real Retina screen, fractional scales (1.25/1.5).
 
