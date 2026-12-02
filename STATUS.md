@@ -17,8 +17,8 @@ Last updated 2026-11-17. Development notes: design decisions, measurements and k
 - Decoding tools: `src/tools/java/gallery/tools` (own Gradle source set `tools`, not in the app jar; `./gradlew build`
   compiles them). Run with `./gradlew tool -Ptool=<Class> --args="..."` (quote paths with spaces inside --args). They read
   the catalog in ~/.corelgallery, so add the discs in the app first. `RawCmx` reads records independently of the decoder.
-  - `RecordCensus`: counts instruction codes and fountain header fields over a sample (found the misread header, text
-    and clipping records).
+  - `RecordCensus`: counts instruction codes and fountain header fields over a sample (found the misread header and the
+    text records).
   - `FillDump <path suffix>`: one file's decoded fills beside its raw fountain headers.
   - `PreviewSheet <type|any> <out.png>`: Corel's embedded previews next to our renders.
   - `PreviewScore`: scores gradients against the previews (run before/after gradient changes; 29.2 at 2026-12-02).
@@ -26,6 +26,8 @@ Last updated 2026-11-17. Development notes: design decisions, measurements and k
   - `PreviewFraming`: how Corel framed the previews (fitted, centred, no margin).
   - `DiscInventory <iso folder>`: file types on the discs, incl. skipped folders; looks for reference vector files.
   - `ThumbnailCheck`: compact thumbnail art vs the full decoder, pixel for pixel, plus memory per drawing.
+  - `RecordDump <path suffix> [first] [count]`: one file's records in order (offset, size, code, first bytes), marking
+    where the stream stops making sense; found the JumpAbsolute problem.
 - Packages (split 2026-11-17; dependencies only point down this list, no cycles):
   - `gallery.source`: `Source` (+ reusable `Source.Buffer`), `IsoSource`, `FolderSource` (readers).
   - `gallery.drawing`: `Drawing`, `VectorDrawing`, `AnimatedImage` (the format-neutral model).
@@ -179,6 +181,12 @@ BIRD669, CORALRFF, OWL_MOON, romn0017): mean abs diff 1.3–3.5 of 255. File = R
 3. CMYK->RGB: R = 255*(1−C−K), clamped at 0.
 4. 'proc' chunks (EASTEG02, disc 9 Clipart/AFRICA/Eastereg) hold the real shapes; decoder descends into them and frames
    by the union of item bounds. Untested how many files use proc.
+5. -111 JumpAbsolute (226 files, 366 jumps; fixed 2026-12-02): u32 file offset counted from the 'pack' chunk's own header
+   (where the page block would start in an uncompressed CMX). 187 jumps skip an embedded bitmap's LIST chunk, which the
+   decoder used to read as records, ending the drawing there: honouring them recovered 3,042 shapes in 52 files (e.g.
+   TRAVEL/Landmark/DALLAS 78 -> 1,268), 45 closer to Corel's preview and none further. The other 179 jump over a 'proc'
+   chunk; those are NOT taken: skipping them empties drawings (AFRICA/Art/HIPPOT2 170 shapes -> 0) that Corel's previews
+   show complete.
 rotl entries (12 B): [running id, 1, colour idx, 1, pen idx, 1].
 
 ## Fountain fills (fixed 2026-12-02)
@@ -206,8 +214,13 @@ Python/unicorn oracle on 9 samples; ~0.4–0.6 s per photo. Output RGB top-down,
 odd widths untested). A pure algorithm port stays optional.
 
 ## Not done / ideas
-- Text records in CCX (codes -70..-73, -98..-102, ~1.1% of files, mostly maps and cards) and clipping regions (-65/-85,
-  same files); .cdr/.wmf/.emf input; EPS output unviewed.
+- Text in CCX, ~1.1% of files (mostly maps and cards). Codes, named from libcdr's CMXDocumentStructure.h: -20/-21 Begin/
+  EndTextStream, -65 DrawChars, -70/-71 Begin/EndTextObject, -72/-73 Begin/EndTextGroup, -85 SetCharStyle, -98 TextFrame,
+  -99/-100 Begin/EndParagraph, -101 CharInfo, -102 Characters. libcdr parses none of them (its readCommands handles only
+  9, 11, 13, 66-69, 111) and reads no font table ('rott' is line styles, 2 bytes each). Clipping would be 88-90
+  (AddClippingRegion, RemoveLastClippingRegion, ClearClipping): none in all 152,822 files. Also unhandled: -69 DrawImage
+  (139 files: embedded bitmaps, stored as a RIFF LIST 'imag' chunk right after the record, which a JumpAbsolute skips;
+  libcdr implements it), -22/-23 Begin/EndEmbedded (13 files, mostly Charts), -17 BeginProcedure / -18 EndSection. .cdr/.wmf/.emf input; EPS output unviewed.
 - Untested: portrait/odd-width WI.
 - Possible follow-ups: multi-select copy/export; copy as SVG text; more duplicate recall for differently named files;
   per-folder "hide duplicates" explanation in UI.

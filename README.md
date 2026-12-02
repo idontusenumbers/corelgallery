@@ -54,7 +54,7 @@ Vector formats are available for vector clipart (CCX) only; photos and bitmaps c
 | **PNG** | Asks for the longest side in pixels (default 1024) | Rendered | Rendered | Raster: fixed resolution | Transparent background. Animated GIFs export their first frame. Copy (Cmd/Ctrl+C) puts the same image on the clipboard at the last size used. |
 | **Original file from disc** | As on the disc | — | — | `.ccx` needs software of the era (CorelDRAW 5–7 or libcdr-based tools); `.wi` photos can only be decoded with Corel's own codec, so the original is of little use elsewhere | Byte-for-byte copy. The only way to keep a GIF's animation. |
 
-**Limits shared by every format** (they come from the CCX decoder, so no export can recover them): text objects inside CCX files are not decoded yet, and neither are clipping regions; both occur in about 1% of the clipart, mostly maps and cards. Gradient geometry follows CorelDRAW's rules as LibreOffice's libcdr implements them, checked against the previews Corel embedded in each file; conical fills rest on the thinnest evidence.
+**Limits shared by every format** (they come from the CCX decoder, so no export can recover them): text objects inside CCX files are not decoded yet (about 1% of the clipart, mostly maps and cards). Gradient geometry follows CorelDRAW's rules as LibreOffice's libcdr implements them, checked against the previews Corel embedded in each file; conical fills rest on the thinnest evidence.
 
 ## Development tools
 

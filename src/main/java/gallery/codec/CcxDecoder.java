@@ -24,7 +24,8 @@ import java.util.zip.Inflater;
  *   pack  u32 uncompressedSize, 'CPng', u32 flags, zlib stream  ->  page chunk + resource tables
  * page chunk: 'page' u32 size, then instructions
  *   instruction: u16 size, s16 code, payload  (size 0xFFFF => u32 size follows, then s16 code)
- *     -9 BeginPage (bbox)   -67 PolyCurve   (-11/-12 layer, -13/-14 group, -10 EndPage: ignored)
+ *     -9 BeginPage (bbox)   -67 PolyCurve   -111 JumpAbsolute (u32 file offset)
+ *     (-11/-12 layer, -13/-14 group, -10 EndPage: ignored; text, -69 DrawImage: not drawn yet)
  *   PolyCurve payload: u8 mask (1=fill, 2=outline)
  *     fill:    u16 type; 1 uniform = u16 colour, u16 screen; 2 fountain = 18 header bytes, u16 n, n x (u16 colour, u16 pos%)
  *              fountain header (as libcdr reads it): u16 type (0 linear, 1 radial, 2 conical, 3 square), u16 screen,
@@ -292,7 +293,7 @@ public final class CcxDecoder {
         }
 
         Rectangle2D[] pageBox = new Rectangle2D[2];   // [1] set when a proc chunk was expanded
-        records(page, 8, psz, cols, outlinePens, sink, pageBox, 0);
+        records(page, 8, psz, cols, outlinePens, sink, pageBox, 0, jumpBase(top));
         Rectangle2D box = pageBox[0];
         if (box == null || box.getWidth() <= 0 || box.getHeight() <= 0 || pageBox[1] != null) {
             Rectangle2D u = sink.contentBounds();
@@ -303,15 +304,26 @@ public final class CcxDecoder {
         return box;
     }
 
+    /**
+     * File offset that JumpAbsolute targets count from: where the page block would start in an uncompressed CMX file,
+     * i.e. the 'pack' chunk's own header (checked on all 187 jumps over bitmaps on the discs).
+     */
+    private static long jumpBase(Map<String, Chunk> top) {
+        Chunk pack = top.get("pack");
+        if (pack != null) return pack.dataOff() - 8L;   // the unpacked block stands where a 'page' chunk would
+        Chunk page = top.get("page");
+        return page == null ? 0 : page.dataOff() - 8L;
+    }
+
     /** Walks a record stream; nested 'proc' chunks (drawing procedures/groups) are expanded in place. */
     private static void records(byte[] page, int p, int psz, int[] cols, VectorDrawing.Pen[] outlinePens,
-                                Sink sink, Rectangle2D[] pageBox, int depth) {
+                                Sink sink, Rectangle2D[] pageBox, int depth, long base) {
         while (p + 4 <= psz) {
             if (page[p] == 'p' && page[p + 1] == 'r' && page[p + 2] == 'o' && page[p + 3] == 'c' && p + 8 <= psz) {
                 long len = u32(page, p + 4);
                 int end = (int) Math.min(psz, p + 8 + len);
                 pageBox[1] = new Rectangle2D.Double();
-                if (depth < 8) records(page, p + 8, end, cols, outlinePens, sink, pageBox, depth + 1);
+                if (depth < 8) records(page, p + 8, end, cols, outlinePens, sink, pageBox, depth + 1, base);
                 p = end + (int) (len & 1);
                 continue;
             }
@@ -330,6 +342,14 @@ public final class CcxDecoder {
                 if (pageBox[0] == null) pageBox[0] = box(x1, -y1, x2, -y2);
             } else if (code == -67) {
                 polyCurve(page, p + hdr, end, cols, outlinePens, sink);
+            } else if (code == -111 && p + hdr + 4 <= end) {
+                // JumpAbsolute: skips data that is not records, here the LIST chunk of an embedded bitmap (read as
+                // records it ends the walk).  Jumps over a 'proc' are not taken: its shapes are the drawing, as
+                // Corel's own previews show.
+                long target = u32(page, p + hdr) - base;
+                int q = p + size;
+                boolean overProc = q + 4 <= psz && page[q] == 'p' && page[q + 1] == 'r' && page[q + 2] == 'o' && page[q + 3] == 'c';
+                if (!overProc && target > q && target <= psz) { p = (int) target; continue; }
             }
             p += size;
         }

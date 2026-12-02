@@ -13,7 +13,7 @@ import java.util.TreeMap;
 /**
  * Counts what a sample of CCX files contains: every instruction code (records and files using it, with examples of
  * codes the decoder skips), and the fields of every fountain fill header (type, screen, edge pad, centre offset, blend
- * mode, stop positions).  This is how the misread fountain header and the text/clipping records were found.
+ * mode, stop positions).  This is how the misread fountain header and the text records were found.
  * <p>
  * Args: [files to sample, default 20000] [random seed, default 11]
  */
