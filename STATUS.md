@@ -26,6 +26,7 @@ Last updated 2026-11-17. Development notes: design decisions, measurements and k
   - `PreviewFraming`: how Corel framed the previews (fitted, centred, no margin).
   - `DiscInventory <iso folder>`: file types on the discs, incl. skipped folders; looks for reference vector files.
   - `ThumbnailCheck`: compact thumbnail art vs the full decoder, pixel for pixel, plus memory per drawing.
+  - `FeatureIndex [examples]`: the feature table below (counts and example files for every drawing feature).
   - `RecordDump <path suffix> [first] [count]`: one file's records in order (offset, size, code, first bytes), marking
     where the stream stops making sense; found the JumpAbsolute problem.
 - Packages (split 2026-11-17; dependencies only point down this list, no cycles):
@@ -105,6 +106,49 @@ Last updated 2026-11-17. Development notes: design decisions, measurements and k
   in the ISOs tested (viewer says so); not a decoder problem, maybe check another rip.
 - Excluded from the index: Setup/, Redist/, Webspice/, Photohse/. Other media on discs not browsed (1,125 TTF, midi, wav,
   avi, ~59K .htm).
+
+## Drawing features on the discs, with examples
+Generated 2026-12-02 by `./gradlew tool -Ptool=FeatureIndex` over all 152,822 CCX files (rerun it after decoder changes
+and paste the output over these tables). "CCX files" counts files using the feature; examples come from different
+folders where possible, as `disc:path` (open them in the app by searching the file name). Status: Done = drawn and
+exported; Approximated = drawn, but not as CorelDRAW does; Not done = missing from the drawing.
+
+| Feature | Status | CCX files | Examples |
+|---|---|---|---|
+| Solid fill | Done | 148,137 | `GALLERY1M11:Clipart/HOME/Housfurn/BIT0~100.CCX`<br>`GALLERY1M11:Clipart/FOOD/Fish/SALMON2.CCX`<br>`GALLERY1M13:Clipart/PEOPLE/Men/PE002854.CCX`<br>`GALLERY1M14:Clipart/Symbols/Yellow/JAPAN212.CCX`<br>`GALLERY1M13:Clipart/SPORTS/Hockey/HOCKEYG.CCX` |
+| Outline | Done | 53,453 | `GALLERY1M11:Clipart/HOME/Housfurn/BIT0~100.CCX`<br>`GALLERY1M11:Clipart/FOOD/Fish/SALMON2.CCX`<br>`GALLERY1M13:Clipart/SPORTS/Hockey/HOCKEYG.CCX`<br>`GALLERY1M13:Clipart/Spec_occ/Holiday2/Holichrs/R09.CCX`<br>`GALLERY1M12:clipart/Police/TRAFFIC/Vehicles/2vcsp2db.CCX` |
+| Outline drawn behind its fill | Done | 15,733 | `GALLERY1M11:Clipart/Maps/EUROPE/Spain9.CCX`<br>`GALLERY1M11:Clipart/FOOD/Food2/FOOD293.CCX`<br>`GALLERY1M10:Clipart/Char_set/Fancy/FANCY022.CCX`<br>`GALLERY1M12:clipart/Misc/COOPER1/ANIMALS/POKCAT6.CCX`<br>`GALLERY1M09:Clipart/Asia/ASIAPPL/CBOY1.CCX` |
+| Linear fountain fill | Done | 3,607 | `GALLERY1M10:Clipart/Char_set/Fancy/FANCY022.CCX`<br>`GALLERY1M11:Clipart/Insects/Flying/FLYIN002.CCX`<br>`GALLERY1M13:Clipart/SPORTS/Individl/matador1.CCX`<br>`GALLERY1M13:Clipart/PEOPLE/MISC/MISC0022.CCX`<br>`GALLERY1M10:Clipart/COMMUNIC/Hands/HANDS067.CCX` |
+| Linear fountain with edge pad | Done | 988 | `GALLERY1M10:Clipart/Charts/CARC.CCX`<br>`GALLERY1M14:Clipart/TRANSPOR/Vans/EU_VAN4.CCX`<br>`GALLERY1M10:Clipart/BORDERS/FRAMES/FRAME082.CCX`<br>`GALLERY1M14:Clipart/TRANSPOR/Misc/SUBMRIN2.CCX`<br>`GALLERY1M11:Clipart/Office/Supplies/STUFF080.CCX` |
+| Radial fountain fill | Done | 755 | `GALLERY1M13:Clipart/PEOPLE/MISC/MISC0022.CCX`<br>`GALLERY1M10:Clipart/Designs/DECOR4.CCX`<br>`GALLERY1M09:Clipart/Birds/Watrfowl/ALBATRST.CCX`<br>`GALLERY1M09:Clipart/Birds/Songbrds/BACHWARB.CCX`<br>`GALLERY1M13:Clipart/SPORTS/Cycling/BIKE0009.CCX` |
+| Radial with centre offset | Done | 541 | `GALLERY1M10:Clipart/Designs/DECOR4.CCX`<br>`GALLERY1M09:Clipart/Birds/Watrfowl/ALBATRST.CCX`<br>`GALLERY1M09:Clipart/Birds/Songbrds/BACHWARB.CCX`<br>`GALLERY1M13:Clipart/Science/Symbols/PYRENE.CCX`<br>`GALLERY1M11:Clipart/Office/Supplies/STUFF057.CCX` |
+| Radial with edge pad | Done | 217 | `GALLERY1M10:Clipart/Designs/DECOR4.CCX`<br>`GALLERY1M09:Clipart/Birds/Watrfowl/ALBATRST.CCX`<br>`GALLERY1M09:Clipart/Birds/Songbrds/BACHWARB.CCX`<br>`GALLERY1M13:Clipart/Science/Symbols/PYRENE.CCX`<br>`GALLERY1M11:Clipart/Japan/Newyear/Usagi_3.CCX` |
+| Conical fountain fill | Done (weakest evidence) | 107 | `GALLERY1M14:Clipart/TRANSPOR/Vans/EU_VAN4.CCX`<br>`GALLERY1M09:Clipart/Birds/Watrfowl/ALBATRST.CCX`<br>`GALLERY1M09:Clipart/Birds/Songbrds/BACHWARB.CCX`<br>`GALLERY1M14:Clipart/TRANSPOR/Service/BRAKCYLC.CCX`<br>`GALLERY1M10:Clipart/COMMUNIC/Telephne/CELPHON2.CCX` |
+| Square fountain fill | Approximated: drawn as radial | 30 | `GALLERY1M13:Clipart/SPORTS/Cycling/BIKE0009.CCX`<br>`GALLERY1M09:Clipart/Cards/Christma/season1.CCX`<br>`GALLERY1M11:Clipart/HOME/Furnitre/TABLE002.CCX`<br>`GALLERY1M13:Clipart/Spec_occ/Christma/Xmasmisc/CANDL002.CCX`<br>`GALLERY1M13:Clipart/SPORTS/Vehicles/DRAGSTER.CCX` |
+| Custom fountain, 3+ colours | Done | 950 | `GALLERY1M13:Clipart/SPORTS/Individl/matador1.CCX`<br>`GALLERY1M13:Clipart/Science/Equipmnt/FLASK001.CCX`<br>`GALLERY1M10:Clipart/FANTASY/saucer.CCX`<br>`GALLERY1M14:Clipart/TRANSPOR/Vans/EU_VAN4.CCX`<br>`GALLERY1M10:Clipart/Char_set/Greek3/OMICORN.CCX` |
+| Two-colour fountain storing both stops at 0 | Done (blends fully) | 135 | `GALLERY1M13:Clipart/Spec_occ/Misc/FIREC002.CCX`<br>`GALLERY1M11:Clipart/Japan/Design/ship-3.CCX`<br>`GALLERY1M11:Clipart/Office/Watermrk/WATRM203.CCX`<br>`GALLERY1M10:Clipart/Char_set/Pool/POOL0001.ccx`<br>`GALLERY1M13:Clipart/SPORTS/Hockey/HOCKY001.CCX` |
+| Shapes inside 'proc' chunks | Done (drawn in place) | 74 | `GALLERY1M09:Clipart/AFRICA/Tiles/BUCK01.CCX`<br>`GALLERY1M10:Clipart/Charts/PLTNCHRT.CCX`<br>`GALLERY1M11:Clipart/FISH/JUMPFISH.CCX`<br>`GALLERY1M10:Clipart/FAITH/CHOIR.CCX`<br>`GALLERY1M09:Clipart/AFRICA/Eastereg/EASTEG15.CCX` |
+| JumpAbsolute over an embedded bitmap | Done (followed) | 159 | `GALLERY1M10:Clipart/Fam_tree/Inanimat/Wp_Crsd6.CCX`<br>`GALLERY1M09:Clipart/Bonus/13-06/spsi330d.CCX`<br>`GALLERY1M14:Clipart/Xtra/13-06/spsi360d.CCX`<br>`GALLERY1M09:Clipart/Bonus/05-11/peca114d.CCX`<br>`GALLERY1M09:Clipart/Bonus/04-10/nasi140d.CCX` |
+| JumpAbsolute over a 'proc' | Done (not followed) | 74 | `GALLERY1M09:Clipart/AFRICA/Tiles/BUCK01.CCX`<br>`GALLERY1M10:Clipart/Charts/PLTNCHRT.CCX`<br>`GALLERY1M11:Clipart/FISH/JUMPFISH.CCX`<br>`GALLERY1M10:Clipart/FAITH/CHOIR.CCX`<br>`GALLERY1M09:Clipart/AFRICA/Eastereg/EASTEG15.CCX` |
+| Embedded bitmap, 1-bit | Done | 129 | `GALLERY1M09:Clipart/Bonus/13-06/spsi330d.CCX`<br>`GALLERY1M14:Clipart/Xtra/13-06/spsi360d.CCX`<br>`GALLERY1M09:Clipart/Bonus/05-11/peca114d.CCX`<br>`GALLERY1M09:Clipart/Bonus/04-10/nasi140d.CCX`<br>`GALLERY1M14:Clipart/Xtra/03-09/plca001d.CCX` |
+| Embedded bitmap, 24-bit RGB | Done | 2 | `GALLERY1M09:Clipart/Bonus/12-05/spab007d.CCX`<br>`GALLERY1M09:Clipart/Bonus/13-06/spsi300d.CCX` |
+| Embedded bitmap, 8-bit palette | Done | 2 | `GALLERY1M09:Clipart/Cards/Birthday/abstract.CCX`<br>`GALLERY1M09:Clipart/Cards/Congratu/home.CCX` |
+| Bitmap inside a 'proc' (texture tile) | Not drawn, by design | 6 | `GALLERY1M10:Clipart/COMPUTER/Internet/netsurf.CCX`<br>`GALLERY1M10:Clipart/FAITH/nat_2.CCX`<br>`GALLERY1M10:Clipart/Fam_tree/Template/BOOKPLA3.CCX`<br>`GALLERY1M13:Clipart/TOOLS/Power/ORBITSND.CCX`<br>`GALLERY1M10:Clipart/COMPUTER/Internet/surferA.CCX` |
+| Texture / pattern fill (fill types 6, 7, 10, 11) | Not done: shape skipped | 38 | `GALLERY1M10:Clipart/Fam_tree/Inanimat/Wp_Crsd6.CCX`<br>`GALLERY1M10:Clipart/Charts/PLTNCHRT.CCX`<br>`GALLERY1M11:Clipart/FISH/JUMPFISH.CCX`<br>`GALLERY1M09:Clipart/BUILDING/Residnl/VCTORIAN.CCX`<br>`GALLERY1M10:Clipart/BORDERS/Animals/TURTLE.CCX` |
+| Text (codes -20/-21, -65, -70..-73, -85, -98..-102) | Not done: skipped | 1,732 | `GALLERY1M11:Clipart/Maps/EUROPE/Spain9.CCX`<br>`GALLERY1M11:Clipart/Maps/Contnent/sa.CCX`<br>`GALLERY1M11:Clipart/FOOD/MENUS/takeout.CCX`<br>`GALLERY1M11:Clipart/Maps/CNTLAMER/BELIZBAS.CCX`<br>`GALLERY1M11:Clipart/Maps/ASIA/SPRATLY.CCX` |
+| Embedded object (codes -22/-23) | Not done: skipped | 13 | `GALLERY1M10:Clipart/Charts/PLTNCHRT.CCX`<br>`GALLERY1M11:Clipart/FISH/JUMPFISH.CCX`<br>`GALLERY1M09:Clipart/BUILDING/Residnl/VCTORIAN.CCX`<br>`GALLERY1M10:Clipart/BORDERS/Animals/TURTLE.CCX`<br>`GALLERY1M09:Clipart/Cards/Christma/CARD08.CCX` |
+| BeginProcedure / EndSection (codes -17/-18) | Ignored | 74 | `GALLERY1M09:Clipart/AFRICA/Tiles/BUCK01.CCX`<br>`GALLERY1M10:Clipart/Charts/PLTNCHRT.CCX`<br>`GALLERY1M11:Clipart/FISH/JUMPFISH.CCX`<br>`GALLERY1M10:Clipart/FAITH/CHOIR.CCX`<br>`GALLERY1M09:Clipart/AFRICA/Eastereg/EASTEG15.CCX` |
+| Lens / canvas / container attributes | Not done: shape skipped | 86 | `GALLERY1M09:Clipart/AIRCRAFT/Misc/s-126.CCX`<br>`GALLERY1M09:Clipart/AFRICA/Tiles/BUCK01.CCX`<br>`GALLERY1M10:Clipart/FAITH/CHOIR.CCX`<br>`GALLERY1M09:Clipart/AFRICA/Eastereg/EASTEG15.CCX`<br>`GALLERY1M10:Clipart/Char_set/Cartoon/C.CCX` |
+| Ellipse / Rectangle records (codes -66/-68) | Not done | 0 | none on the discs |
+| Clipping regions (codes -88..-90) | Not done | 0 | none on the discs |
+| Undecodable (embedded preview shown instead) | Fallback | 0 | none on the discs |
+
+| Other formats | Status | Examples |
+|---|---|---|
+| .WI photo (via swi32.dll in the x86 interpreter) | Done | `GALLERY1M04:Photos/103000/103000.wi`<br>`GALLERY1M04:Photos/104000/104000.wi`<br>`GALLERY1M04:Photos/105000/105000.wi`<br>`GALLERY1M04:Photos/106000/106000.wi`<br>`GALLERY1M04:Photos/107000/107000.wi` |
+| TIFF / BMP bitmap | Done | `GALLERY1M01:Frames/F_matts/FORMM000.TIF`<br>`GALLERY1M01:Frames/Formal/FORML002.TIF`<br>`GALLERY1M01:Frames/Fun/FUNF0002.TIF`<br>`GALLERY1M01:IMGLISTS/3PENGUIN.BMP`<br>`GALLERY1M01:Objects/Computer/CD.TIF` |
+| JPEG photo | Done | `GALLERY1M02:DIGAD/ANIMSCAP.JPG`<br>`GALLERY1M03:WEBART/BACKGRDS/TILES/ANIMALS/BEAR1.JPG`<br>`GALLERY1M03:WEBART/BACKGRDS/TILES/DESIGN/ARCHBLU.JPG`<br>`GALLERY1M03:WEBART/BACKGRDS/TILES/FOOD/APPLES.JPG`<br>`GALLERY1M03:WEBART/BACKGRDS/TILES/MARBLE/AMBROSIL.JPG` |
+| Animated GIF web art | Done (plays in preview and Quick Look) | `GALLERY1M03:WEBART/ANIMATED/ARROWS/ACCENT27.GIF`<br>`GALLERY1M03:WEBART/ANIMATED/ARROWS/ACCENT28.GIF`<br>`GALLERY1M03:WEBART/ANIMATED/ARROWS/ARROW.GIF`<br>`GALLERY1M03:WEBART/ANIMATED/ARROWS/ARROW01A.GIF`<br>`GALLERY1M03:WEBART/ANIMATED/ARROWS/ARROW01B.GIF` |
 
 ## Thumbnails and scrolling (rewritten 2026-11-17)
 - `ThumbnailCache` keeps two tiers for a window around the scroll position, set by `GalleryFrame.updateWanted()` on every
@@ -189,6 +233,27 @@ BIRD669, CORALRFF, OWL_MOON, romn0017): mean abs diff 1.3–3.5 of 255. File = R
    show complete.
 rotl entries (12 B): [running id, 1, colour idx, 1, pen idx, 1].
 
+## Embedded bitmaps (-69 DrawImage, added 2026-12-02)
+143 records in 139 files (129 1-bit, 11 24-bit RGB, 3 8-bit palette). Layout from libcdr (readDrawImage, readRImage):
+rendering attributes (fill, outline), box and crop box (4 s16 each, y up), matrix (u16 type; if > 1 six LE doubles
+a b c d tx ty, x' = a x + c y + tx), u16 image type, u16 image index. The image is the LIST 'imag' ('info', 'data')
+right after the record, behind a JumpAbsolute; 'data' is an RI image: u32 colour model, 4, u32 width, u32 height, 4, u32
+bpp, 4, u32 pixel bytes, 32, [palette if < 24 bpp and model not 5/6: 2, u16 n, n x BGR], rows bottom-up (stride =
+bytes / height). 1-bit (model 6): set bits = fill colour (transparent without), clear bits = outline colour (black
+without), as libcdr's _monoImage. Rules found against Corel's previews (`ImgScore`-style whole-image error, 139 files):
+- Size: the box is the image's size cut down to whole units at exactly 254 pixels a unit: floor(px / 254) reproduces
+  all 131 coarse boxes (250 or 256 miss some; rounding matches only a third). The decoder uses px / 254 whenever it
+  agrees with the box, else the box (12 fine boxes, e.g. FAITH/nat_2). Error: no images 42.0, libcdr's stretch to the
+  box 36.4, px/254 18.4. Exception: SPORTS/Golf/RCIS0293, whose page is exactly the 5 x 5 box: the image comes out ~10%
+  too large and cropped (worse than no image: 25.2 vs 19.9).
+- Only images in the main record stream are pictures: all 10 inside 'proc' chunks are texture tiles (water, wood,
+  parchment, sandpaper, pebbles) for texture fills, and drawn as pictures they covered the drawing. With that: 17.1.
+Model: `VectorDrawing.Picture` (image + pixel-to-drawing transform), an `Item` with a picture; `CompactDrawing` keeps
+it in a shape's fill slot. Exports, all lossless: SVG `<image>` with PNG data; PDF image XObject (Flate, SMask when any
+pixel is transparent); EPS imagemask per colour for 1-bit, RGB `image` otherwise (hex); WMF STRETCHDIB (1-bit DIB for
+1-bit images; upright rectangle only, no transparency, neither of which occurs). Checked: thumbnails pixel-identical on
+all 139 files; exports of 6 files rendered by Inkscape (SVG, PDF, WMF) and Ghostscript (EPS) match the app's render.
+
 ## Fountain fills (fixed 2026-12-02)
 Header (18 B), as libcdr (LibreOffice's Corel importer, CMXParser::readFill) reads it: u16 type (0 linear, 1 radial,
 2 conical, 3 square), u16 screen, u16 edge pad %, s16 angle (0.1 deg), 2 bytes, s16 centre x %, s16 centre y % (share of
@@ -196,7 +261,7 @@ the box, y up), u16 steps, u16 blend mode (0 two-colour, 3 custom; no rainbow se
 as the type (folding in the pad), so radial fills with a pad and all conical fills were drawn linear, and pad and centre
 were ignored. Geometry (`VectorDrawing.linearAxis/radialCircle/centre/conicalPos`): pad trims both ends of linear and
 radial blends; radial = circle at the offset centre reaching the box's farthest corner, times (1 - 2 pad); conical = last
-colour along the angle, first opposite, symmetric both sides, no pad; square (never seen) drawn radial. A few two-colour
+colour along the angle, first opposite, symmetric both sides, no pad; square (type 3, 30 files; the old misreading hid them) drawn radial, an approximation: CorelDRAW's square fill is a diamond-shaped blend. A few two-colour
 fills store both stop positions as 0: treated as 0..100.
 How it was checked: no Corel exports exist on the discs, and Inkscape's libcdr would not open CCX, so each file's own DISP
 preview (Corel's 96x96 render) was the reference, scored on gradient pixels only (3x3 blur against dithering) and only for
@@ -218,9 +283,11 @@ odd widths untested). A pure algorithm port stays optional.
   EndTextStream, -65 DrawChars, -70/-71 Begin/EndTextObject, -72/-73 Begin/EndTextGroup, -85 SetCharStyle, -98 TextFrame,
   -99/-100 Begin/EndParagraph, -101 CharInfo, -102 Characters. libcdr parses none of them (its readCommands handles only
   9, 11, 13, 66-69, 111) and reads no font table ('rott' is line styles, 2 bytes each). Clipping would be 88-90
-  (AddClippingRegion, RemoveLastClippingRegion, ClearClipping): none in all 152,822 files. Also unhandled: -69 DrawImage
-  (139 files: embedded bitmaps, stored as a RIFF LIST 'imag' chunk right after the record, which a JumpAbsolute skips;
-  libcdr implements it), -22/-23 Begin/EndEmbedded (13 files, mostly Charts), -17 BeginProcedure / -18 EndSection. .cdr/.wmf/.emf input; EPS output unviewed.
+  (AddClippingRegion, RemoveLastClippingRegion, ClearClipping): none in all 152,822 files. Also unhandled: -22/-23
+  Begin/EndEmbedded (13 files, mostly Charts), -17 BeginProcedure / -18 EndSection; texture and pattern fills (fill types
+  6, 7, 10, 11: 47 shapes in ~39 files, skipped entirely; their tiles are the images inside 'proc' chunks, see Embedded
+  bitmaps); lens / canvas / container attributes on PolyCurves (86 files, shape skipped); square fountain fills (30
+  files) drawn as radial instead of CorelDRAW's diamond blend. See the feature table for examples of each. .cdr/.wmf/.emf input.
 - Untested: portrait/odd-width WI.
 - Possible follow-ups: multi-select copy/export; copy as SVG text; more duplicate recall for differently named files;
   per-folder "hide duplicates" explanation in UI.
