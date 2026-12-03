@@ -101,8 +101,49 @@ public final class VectorDrawing implements Drawing {
     }
 
     /** {@code behind}: the outline is painted underneath the fill, so only its outer half shows. */
-    public record Pen(int rgb, double width, boolean behind) {
+    public record Pen(int rgb, double width, boolean behind, int cap, int join, float[] dash, AffineTransform nib) {
+        /**
+         * Corners sharper than this are bevelled: CorelDRAW's default miter limit of 5 degrees, as Java2D's ratio
+         * (1 / sin(5 / 2 degrees)).
+         */
+        public static final float MITER_LIMIT = (float) (1 / Math.sin(Math.toRadians(2.5)));
+
         public Pen(int rgb, double width) { this(rgb, width, false); }
+        public Pen(int rgb, double width, boolean behind) {
+            this(rgb, width, behind, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND, null, null);
+        }
+
+        /** A calligraphic pen: its nib is not round (see {@link #nib}). */
+        public boolean calligraphic() { return nib != null; }
+
+        /**
+         * The Java2D stroke: {@code width} (at least {@code minWidth}) with this pen's caps, joins and dashes ({@code dash}
+         * in multiples of the width, as CorelDRAW stores them).  A calligraphic pen strokes in its nib's space: the
+         * outline of a round pen of that width, mapped by {@code nib}, is the outline the nib sweeps.
+         */
+        /** Dash and gap lengths in drawing units for a line {@code w} wide (an even count), or null for a solid line. */
+        public float[] dashArray(double w) {
+            if (dash == null || dash.length == 0) return null;
+            float[] d = new float[dash.length % 2 == 0 ? dash.length : dash.length * 2];
+            for (int i = 0; i < d.length; i++) d[i] = (float) Math.max(1e-3, dash[i % dash.length] * w);
+            return d;
+        }
+
+        public Stroke stroke(double minWidth) {
+            float w = (float) Math.max(width, minWidth);
+            float[] d = dashArray(w);
+            // a line widened to the thinnest visible width is a hairline: its ends and corners are a pixel at most,
+            // drawn round as Corel's (and Windows') one-pixel pens draw them
+            boolean hair = width < minWidth;
+            BasicStroke base = new BasicStroke(w, hair ? BasicStroke.CAP_ROUND : cap, hair ? BasicStroke.JOIN_ROUND : join, MITER_LIMIT, d, 0);
+            if (nib == null) return base;
+            try {
+                AffineTransform inv = nib.createInverse();
+                return s -> nib.createTransformedShape(base.createStrokedShape(inv.createTransformedShape(s)));
+            } catch (java.awt.geom.NoninvertibleTransformException e) {
+                return base;
+            }
+        }
     }
 
     /**
@@ -394,9 +435,8 @@ public final class VectorDrawing implements Drawing {
 
     private static void stroke(Graphics2D g, Item it, double scale, double minDevicePx) {
         if (it.pen() == null) return;
-        double w = Math.max(it.pen().width(), minDevicePx / scale);
         g.setPaint(color(it.pen().rgb()));
-        g.setStroke(new BasicStroke((float) w, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+        g.setStroke(it.pen().stroke(minDevicePx / scale));
         g.draw(it.path());
     }
 

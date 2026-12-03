@@ -2,6 +2,7 @@ package gallery.codec;
 
 import gallery.drawing.VectorDrawing;
 
+import java.awt.BasicStroke;
 import java.awt.geom.Path2D;
 import java.awt.geom.AffineTransform;
 import java.awt.geom.Rectangle2D;
@@ -218,42 +219,135 @@ public final class CcxDecoder {
         return out;
     }
 
-    private static double[] penWidths(byte[] t, Chunk tc, boolean[] behind) throws IOException {
-        if (tc == null || tc.len() < 2) return new double[0];
-        int end = tc.dataOff() + tc.len();
-        int n = u16(t, tc.dataOff()), q = tc.dataOff() + 2;
-        double[] out = new double[n];
-        for (int i = 0; i < n; i++) {
-            if (q + 10 > end) throw new IOException("Truncated pen table");
-            out[i] = u16(t, q);
-            int flags = u16(t, q + 8);
-            q += 10;
-            if (i < behind.length) behind[i] = (flags & 2) != 0;
-            if ((flags & 2) != 0) {                      // 2x3 transform (6 doubles): the nib is scaled by it
-                if (q + 48 > end) throw new IOException("Truncated pen table");
-                double a = dbl(t, q), b = dbl(t, q + 8), c = dbl(t, q + 16), dd = dbl(t, q + 24);
-                double sc = Math.sqrt(Math.abs(a * dd - b * c));
-                if (sc > 0 && sc < 1e6) out[i] *= sc;
-                q += 48;
-            }
-        }
-        return out;
-    }
-
     private static int u16Or0(byte[] t, Chunk c) { return c == null || c.len() < 2 ? 0 : u16(t, c.dataOff()); }
 
     private static double dbl(byte[] d, int o) {
         return Double.longBitsToDouble(u32(d, o) | u32(d, o + 4) << 32);
     }
 
-    /** Outline i -> {colour index, pen index}, both 1-based. */
-    private static int[][] outlines(byte[] t, Chunk c) {
-        if (c == null || c.len() < 2) return new int[0][];
-        int o = c.dataOff();
-        int n = Math.min(u16(t, o), (c.len() - 2) / 12);
-        int[][] out = new int[n][];
-        for (int i = 0; i < n; i++) out[i] = new int[]{u16(t, o + 2 + 12 * i + 4), u16(t, o + 2 + 12 * i + 8)};
+    /** An arrowhead ('rarw'): its outline in arrow units (tip at the origin pointing along +x, y up), and how far the line stops short of the tip. */
+    private record Arrow(Path2D shape, java.util.BitSet closed, int pullback) {}
+
+    /**
+     * The outlines ('rotl', six u16 refs each, as libcdr reads them: line style, screen, colour, arrowheads, pen, dash),
+     * each as a Pen, 0-based.  Line styles ('rott', 2 bytes): u8 spec (1 none, 2 solid, 4 dashed; 0x20 scales with the
+     * object), u8 caps (low nibble: 0 butt, 1 round, 2 square) and joins (high nibble: 0 miter, 1 round, 2 bevel).
+     * Dashes ('rdot'): u16 n, n x u16 lengths in line widths, dash and gap alternately.  Pens ('rpen'): u16 width,
+     * u16 aspect (%), s16 angle (0.1 degree), 2 bytes, matrix (u16 type; if > 1, six LE doubles) for pens that scale
+     * with the object, whose outline is also drawn behind the fill.  Arrowheads ('rota', u16 start and end arrow per
+     * entry) refer to arrows ('rarw': u16 n, n x (s16 x, s16 y), n node types, u16 pullback).
+     */
+    private static VectorDrawing.Pen[] pens(byte[] t, Map<String, Chunk> tab, int[] cols, Map<VectorDrawing.Pen, Arrow[]> arrowsOut) throws IOException {
+        Chunk rotl = tab.get("rotl");
+        if (rotl == null || rotl.len() < 2) return new VectorDrawing.Pen[0];
+        // line styles
+        Chunk rott = tab.get("rott");
+        int nStyles = rott == null ? 0 : Math.min(u16Or0(t, rott), (rott.len() - 2) / 2);
+        // dashes
+        List<float[]> dashes = new ArrayList<>();
+        Chunk rdot = tab.get("rdot");
+        if (rdot != null && rdot.len() >= 2) {
+            int q = rdot.dataOff() + 2, end = rdot.dataOff() + rdot.len();
+            for (int i = 0, n = u16(t, rdot.dataOff()); i < n && q + 2 <= end; i++) {
+                int k = u16(t, q);
+                if (q + 2 + 2L * k > end) break;
+                float[] d = new float[k];
+                for (int j = 0; j < k; j++) d[j] = u16(t, q + 2 + 2 * j);
+                dashes.add(d);
+                q += 2 + 2 * k;
+            }
+        }
+        // pens: {width, aspect, angle, matrix a b c d (CMX, y up), has matrix}
+        List<double[]> pens = new ArrayList<>();
+        Chunk rpen = tab.get("rpen");
+        if (rpen != null && rpen.len() >= 2) {
+            int q = rpen.dataOff() + 2, end = rpen.dataOff() + rpen.len();
+            for (int i = 0, n = u16(t, rpen.dataOff()); i < n; i++) {
+                if (q + 10 > end) throw new IOException("Truncated pen table");
+                double[] pn = {u16(t, q), u16(t, q + 2), s16(t, q + 4), 1, 0, 0, 1, 0};
+                if (u16(t, q + 8) > 1) {
+                    if (q + 58 > end) throw new IOException("Truncated pen table");
+                    pn[3] = dbl(t, q + 10); pn[4] = dbl(t, q + 18); pn[5] = dbl(t, q + 26); pn[6] = dbl(t, q + 34);
+                    pn[7] = 1;
+                    q += 48;
+                }
+                q += 10;
+                pens.add(pn);
+            }
+        }
+        // arrowheads
+        List<int[]> heads = new ArrayList<>();
+        Chunk rota = tab.get("rota");
+        if (rota != null && rota.len() >= 2)
+            for (int i = 0, n = Math.min(u16(t, rota.dataOff()), (rota.len() - 2) / 4); i < n; i++)
+                heads.add(new int[]{u16(t, rota.dataOff() + 2 + 4 * i), u16(t, rota.dataOff() + 4 + 4 * i)});
+        List<Arrow> shapes = new ArrayList<>();
+        Chunk rarw = tab.get("rarw");
+        if (rarw != null)
+            for (int q = rarw.dataOff(), end = rarw.dataOff() + rarw.len(); q + 2 <= end; ) {
+                int k = u16(t, q);
+                if (k == 0 || q + 4 + 5L * k > end) break;
+                shapes.add(arrow(t, q + 2, k, u16(t, q + 2 + 5 * k)));
+                q += 4 + 5 * k;
+            }
+        int o = rotl.dataOff(), n = Math.min(u16(t, o), (rotl.len() - 2) / 12);
+        VectorDrawing.Pen[] out = new VectorDrawing.Pen[n];
+        for (int i = 0; i < n; i++) {
+            int e = o + 2 + 12 * i;
+            int ls = u16(t, e), col = u16(t, e + 4), ah = u16(t, e + 6), pr = u16(t, e + 8), dr = u16(t, e + 10);
+            int spec = 2, cj = 0x11;
+            if (ls >= 1 && ls <= nStyles) { spec = t[rott.dataOff() + 2 + 2 * (ls - 1)] & 0xff; cj = t[rott.dataOff() + 3 + 2 * (ls - 1)] & 0xff; }
+            if ((spec & 1) != 0) continue;                        // no outline
+            int cap = switch (cj & 0xf) { case 1 -> BasicStroke.CAP_ROUND; case 2 -> BasicStroke.CAP_SQUARE; default -> BasicStroke.CAP_BUTT; };
+            int join = switch (cj >> 4) { case 1 -> BasicStroke.JOIN_ROUND; case 2 -> BasicStroke.JOIN_BEVEL; default -> BasicStroke.JOIN_MITER; };
+            float[] dash = (spec & 4) != 0 && dr >= 1 && dr <= dashes.size() && dashes.get(dr - 1).length > 0 ? dashes.get(dr - 1) : null;
+            double[] pn = pr >= 1 && pr <= pens.size() ? pens.get(pr - 1) : new double[]{0, 100, 0, 1, 0, 0, 1, 0};
+            // the nib: a round pen mapped by the pen's matrix, turned by its angle, squashed by its aspect (drawing
+            // coordinates, y down: the CMX matrix and angle are mirrored)
+            AffineTransform nib = new AffineTransform(pn[3], -pn[4], -pn[5], pn[6], 0, 0);
+            nib.rotate(Math.toRadians(-pn[2] / 10));
+            nib.scale(1, Math.max(0.01, (pn[1] == 0 ? 100 : pn[1]) / 100));
+            double width = pn[0];
+            // round nibs (most pens) are just a width: the nib's two scales agree
+            double a = nib.getScaleX(), b = nib.getShearY(), c = nib.getShearX(), d = nib.getScaleY();
+            double tr = a * a + b * b + c * c + d * d, det = Math.abs(a * d - b * c);
+            double disc = Math.sqrt(Math.max(0, tr * tr / 4 - det * det));
+            double s1 = Math.sqrt(tr / 2 + disc), s2 = Math.sqrt(Math.max(0, tr / 2 - disc));
+            if (s2 > 0 && s1 / s2 < 1.001 || width == 0) {
+                if (det > 0 && det < 1e6) width *= Math.sqrt(det);
+                nib = null;
+            }
+            out[i] = new VectorDrawing.Pen(colour(cols, col), width, pn[7] > 0, cap, join, dash, nib);
+            if (ah >= 1 && ah <= heads.size()) {
+                int[] h = heads.get(ah - 1);
+                Arrow start = h[0] >= 1 && h[0] <= shapes.size() ? shapes.get(h[0] - 1) : null;
+                Arrow end = h[1] >= 1 && h[1] <= shapes.size() ? shapes.get(h[1] - 1) : null;
+                if (start != null || end != null) arrowsOut.put(out[i], new Arrow[]{start, end});
+            }
+        }
         return out;
+    }
+
+    /** An arrow's outline from its points and node types (as PolyCurve's, 0x08 closing a sub-path). */
+    private static Arrow arrow(byte[] t, int px, int k, int pullback) {
+        Path2D.Double p = new Path2D.Double(Path2D.WIND_NON_ZERO);
+        java.util.BitSet closed = new java.util.BitSet();
+        int tp = px + 4 * k, sub = -1;
+        for (int i = 0; i < k; ) {
+            int ty = t[tp + i] & 0xff, x = s16(t, px + 4 * i), y = s16(t, px + 4 * i + 2);
+            int kind = ty & 0xC0;
+            if (kind == 0) { p.moveTo(x, y); sub++; i++; }
+            else if (kind == 0xC0 && i + 2 < k) {
+                p.curveTo(x, y, s16(t, px + 4 * (i + 1)), s16(t, px + 4 * (i + 1) + 2), s16(t, px + 4 * (i + 2)), s16(t, px + 4 * (i + 2) + 2));
+                if ((t[tp + i + 2] & 8) != 0) { p.closePath(); closed.set(sub); }
+                i += 3;
+            } else {
+                p.lineTo(x, y);
+                if ((ty & 8) != 0) { p.closePath(); closed.set(sub); }
+                i++;
+            }
+        }
+        return new Arrow(p, closed, pullback);
     }
 
     private static int colour(int[] cols, int idx1) {
@@ -291,19 +385,14 @@ public final class CcxDecoder {
         Map<String, Chunk> tab = new HashMap<>();
         for (Chunk c : chunks(page, psz, plen)) tab.putIfAbsent(c.tag(), c);
         int[] cols = colours(page, tab.get("rclr"));
-        boolean[] behind = new boolean[u16Or0(page, tab.get("rpen"))];
-        double[] pens = penWidths(page, tab.get("rpen"), behind);
-        int[][] outl = outlines(page, tab.get("rotl"));
         // one Pen per outline, made once per file rather than once per shape
-        VectorDrawing.Pen[] outlinePens = new VectorDrawing.Pen[outl.length];
-        for (int i = 0; i < outl.length; i++) {
-            int[] o = outl[i];
-            double w = o[1] >= 1 && o[1] <= pens.length ? pens[o[1] - 1] : 0;
-            outlinePens[i] = new VectorDrawing.Pen(colour(cols, o[0]), w, o[1] >= 1 && o[1] <= behind.length && behind[o[1] - 1]);
-        }
+        Map<VectorDrawing.Pen, Arrow[]> arrows = new IdentityHashMap<>();
+        VectorDrawing.Pen[] outlinePens = pens(page, tab, cols, arrows);
 
         Rectangle2D[] pageBox = new Rectangle2D[2];   // [1] set when a proc chunk was expanded
-        records(new Ctx(page, psz, plen, jumpBase(top), cols, outlinePens), 8, psz, sink, pageBox, 0);
+        Ctx ctx = new Ctx(page, psz, plen, jumpBase(top), cols, outlinePens);
+        ctx.arrows.putAll(arrows);
+        records(ctx, 8, psz, sink, pageBox, 0);
         Rectangle2D box = pageBox[0];
         if (box == null || box.getWidth() <= 0 || box.getHeight() <= 0 || pageBox[1] != null) {
             Rectangle2D u = sink.contentBounds();
@@ -379,6 +468,9 @@ public final class CcxDecoder {
         long[] bitmaps = {}, procs = {}, files = {};
         /** Tiles' places in the page block: the procs (and bitmaps inside procs) that pattern fills use, not drawn in place. */
         final List<Integer> claimed = new ArrayList<>();
+        /** Arrowheads of the outlines that have them. */
+        final Map<VectorDrawing.Pen, Arrow[]> arrows = new IdentityHashMap<>();
+
         /** The font table ('rfnt'), 1-based in SetCharStyle; fonts found for it, by index. */
         final List<FontRef> fontRefs = new ArrayList<>();
         final Map<Integer, java.awt.Font> fontCache = new HashMap<>();
@@ -844,7 +936,9 @@ public final class CcxDecoder {
         if (n == 0 || q + 5 * n > end) return;
         int px = q, tp = q + 4 * n;
         if (contents == null) {
-            emitPath(d, px, tp, n, fill, pen, sink);
+            Arrow[] ar = pen == null ? null : c.arrows.get(pen);
+            if (ar == null) emitPath(d, px, tp, n, fill, pen, sink);
+            else withArrows(d, px, tp, n, fill, pen, ar, sink);
             return;
         }
         // a container: its fill, then its contents clipped to it, then its outline (behind: outline first)
@@ -926,10 +1020,11 @@ public final class CcxDecoder {
 
     /**
      * Characters are 8-bit codes in Windows-1252 widened to 16 bits (accented letters are right as Unicode, but 0x80-0x9F
-     * are Windows' quotes, dashes and so on: 0x91/0x92 quotes appear ~300 times).  A few Mac-made files use Mac Roman
-     * codes (FTHR_DAY's 0xD5 for an apostrophe): left alone, as 0xD5 is also a real Õ elsewhere.
+     * are Windows' quotes, dashes and so on: 0x91/0x92 quotes appear ~300 times).  Five Mac-made files (PERRYS,
+     * MTHRSDY, FTHR_DAY, STORK_B, STORK_G) use Mac Roman's 0xD5 for an apostrophe, and nothing on the discs uses it as Õ.
      */
     private static char windows1252(char c) {
+        if (c == 0xD5) return '\u2019';   // Mac Roman's apostrophe: the only use of 0xD5 on the discs (5 files), never a real Õ
         if (c < 0x80 || c > 0x9F) return c;
         String s = new String(new byte[]{(byte) c}, java.nio.charset.Charset.forName("windows-1252"));
         return s.length() == 1 && s.charAt(0) != '\uFFFD' ? s.charAt(0) : c;
@@ -953,6 +1048,127 @@ public final class CcxDecoder {
             }
         }
         return p;
+    }
+
+    /**
+     * A shape whose outline has arrowheads: the line pulled back from each tip by the arrow's pullback, then the arrows
+     * at its ends, tip at the end, pointing on along the line.  Arrow units: 1000 is twice the line's width, at least
+     * 0.028 inch (libcdr's reading of CorelDRAW's exports).  Closed parts of an arrow are filled, open ones stroked,
+     * in the outline's colour.
+     */
+    private static void withArrows(byte[] d, int px, int tp, int n, VectorDrawing.Fill fill, VectorDrawing.Pen pen, Arrow[] ar, Sink sink) {
+        PathSink tmp = new PathSink();
+        emitPath(d, px, tp, n, fill, pen, tmp);
+        if (tmp.items.isEmpty()) return;
+        List<double[]> segs = segments(tmp.items.get(0).path());
+        if (segs.size() < 2) { sink.shape(tmp.items.get(0).path(), fill, pen); return; }
+        double w = pen.width() * (pen.nib() == null ? 1 : Math.sqrt(Math.abs(pen.nib().getDeterminant())));
+        double k = 2 * Math.max(w, 14) / 1000;
+        // CorelDRAW shortens the line by sliding each arrowed end node back along its direction, the arrow's tip at the
+        // old node; when an end has not that much room (its neighbouring point is nearer than the pullback, or the two
+        // pullbacks of a single segment overlap), the line is kept whole and the arrows are pushed out by the pullback
+        // instead (checked against CorelDRAW's WMF exports of BPX, MASK01 and PUPPETS)
+        double ps = ar[0] == null ? 0 : ar[0].pullback() * k, pe = ar[1] == null ? 0 : ar[1].pullback() * k;
+        double[] es = ar[0] == null ? null : end(segs, true), ee = ar[1] == null ? null : end(segs, false);
+        if (es == null && ee == null) { sink.shape(tmp.items.get(0).path(), fill, pen); return; }
+        boolean shorten = (es == null || es[4] >= ps) && (ee == null || ee[4] >= pe)
+                && !(segs.size() == 2 && segs.get(1)[0] == java.awt.geom.PathIterator.SEG_LINETO && es != null && ee != null && es[4] < ps + pe);
+        double[][] startTip = es == null ? null : tip(segs, true, es, ps, shorten), endTip = ee == null ? null : tip(segs, false, ee, pe, shorten);
+        sink.shape(path(segs), fill, pen);
+        VectorDrawing.Pen line = new VectorDrawing.Pen(pen.rgb(), pen.width(), false);
+        if (startTip != null) placeArrow(ar[0], startTip, k, pen, line, sink);
+        if (endTip != null) placeArrow(ar[1], endTip, k, pen, line, sink);
+    }
+
+    /** A path's segments as {type, x0, y0, x1, y1, x2, y2} (PathIterator types and coordinates). */
+    private static List<double[]> segments(Path2D p) {
+        List<double[]> out = new ArrayList<>();
+        double[] c = new double[6];
+        for (java.awt.geom.PathIterator it = p.getPathIterator(null); !it.isDone(); it.next()) {
+            int ty = it.currentSegment(c);
+            out.add(new double[]{ty, c[0], c[1], c[2], c[3], c[4], c[5]});
+        }
+        return out;
+    }
+
+    private static Path2D path(List<double[]> segs) {
+        Path2D.Double p = new Path2D.Double(Path2D.WIND_EVEN_ODD);
+        for (double[] s : segs)
+            switch ((int) s[0]) {
+                case java.awt.geom.PathIterator.SEG_MOVETO -> p.moveTo(s[1], s[2]);
+                case java.awt.geom.PathIterator.SEG_LINETO -> p.lineTo(s[1], s[2]);
+                case java.awt.geom.PathIterator.SEG_CUBICTO -> p.curveTo(s[1], s[2], s[3], s[4], s[5], s[6]);
+                case java.awt.geom.PathIterator.SEG_QUADTO -> p.quadTo(s[1], s[2], s[3], s[4]);
+                default -> p.closePath();
+            }
+        return p;
+    }
+
+    /**
+     * The path's first ({@code start}) or last end: {x, y, outward direction x, y, room}, room being how far the end node
+     * can slide back along that direction (the distance to its neighbouring point); null for a closed path.
+     */
+    private static double[] end(List<double[]> segs, boolean start) {
+        if (segs.size() < 2 || segs.get(segs.size() - 1)[0] == java.awt.geom.PathIterator.SEG_CLOSE) return null;
+        double ex, ey, px, py;
+        if (start) {
+            double[] m = segs.get(0), s = segs.get(1);
+            ex = m[1]; ey = m[2]; px = s[1]; py = s[2];   // the first control point, or the line's end
+            if (s[0] == java.awt.geom.PathIterator.SEG_CUBICTO && px == ex && py == ey) { px = s[3]; py = s[4]; }
+        } else {
+            double[] s = segs.get(segs.size() - 1), prev = segs.get(segs.size() - 2);
+            if (s[0] == java.awt.geom.PathIterator.SEG_CUBICTO) {
+                ex = s[5]; ey = s[6]; px = s[3]; py = s[4];
+                if (px == ex && py == ey) { px = s[1]; py = s[2]; }
+            } else if (s[0] == java.awt.geom.PathIterator.SEG_LINETO) {
+                ex = s[1]; ey = s[2];
+                boolean cubic = prev[0] == java.awt.geom.PathIterator.SEG_CUBICTO;
+                px = cubic ? prev[5] : prev[1]; py = cubic ? prev[6] : prev[2];
+            } else return null;
+        }
+        double dx = ex - px, dy = ey - py, len = Math.hypot(dx, dy);
+        return len < 1e-9 ? null : new double[]{ex, ey, dx / len, dy / len, len};
+    }
+
+    /**
+     * The arrow's {tip, direction} at end {@code e}: at the end node, which slides back by {@code dist} when
+     * {@code shorten}; else {@code dist} beyond it.
+     */
+    private static double[][] tip(List<double[]> segs, boolean start, double[] e, double dist, boolean shorten) {
+        double ux = e[2], uy = e[3];
+        if (!shorten) return new double[][]{{e[0] + ux * dist, e[1] + uy * dist}, {ux, uy}};
+        double bx = ux * dist, by = uy * dist;
+        if (start) {
+            double[] m = segs.get(0), s = segs.get(1);
+            m[1] -= bx; m[2] -= by;
+            if (s[0] == java.awt.geom.PathIterator.SEG_CUBICTO) { s[1] -= bx; s[2] -= by; }
+        } else {
+            double[] s = segs.get(segs.size() - 1);
+            if (s[0] == java.awt.geom.PathIterator.SEG_CUBICTO) { s[5] -= bx; s[6] -= by; s[3] -= bx; s[4] -= by; }
+            else { s[1] -= bx; s[2] -= by; }
+        }
+        return new double[][]{{e[0], e[1]}, {ux, uy}};
+    }
+
+    private static void placeArrow(Arrow a, double[][] tip, double k, VectorDrawing.Pen pen, VectorDrawing.Pen line, Sink sink) {
+        AffineTransform t = new AffineTransform(tip[1][0], tip[1][1], -tip[1][1], tip[1][0], tip[0][0], tip[0][1]);   // +x along the line
+        t.scale(k, -k);                                                                                             // arrow units, y up
+        Path2D.Double fillPart = new Path2D.Double(Path2D.WIND_NON_ZERO), linePart = new Path2D.Double();
+        int sub = -1;
+        double[] c = new double[6];
+        for (java.awt.geom.PathIterator it = a.shape().getPathIterator(t); !it.isDone(); it.next()) {
+            int ty = it.currentSegment(c);
+            if (ty == java.awt.geom.PathIterator.SEG_MOVETO) sub++;
+            Path2D.Double into = a.closed().get(sub) ? fillPart : linePart;
+            switch (ty) {
+                case java.awt.geom.PathIterator.SEG_MOVETO -> into.moveTo(c[0], c[1]);
+                case java.awt.geom.PathIterator.SEG_LINETO -> into.lineTo(c[0], c[1]);
+                case java.awt.geom.PathIterator.SEG_CUBICTO -> into.curveTo(c[0], c[1], c[2], c[3], c[4], c[5]);
+                default -> into.closePath();
+            }
+        }
+        if (fillPart.getCurrentPoint() != null) sink.shape(fillPart, VectorDrawing.Fill.solid(pen.rgb()), null);
+        if (linePart.getCurrentPoint() != null) sink.shape(linePart, VectorDrawing.Fill.NONE, line);
     }
 
     /** Sends a PolyCurve's points (n points at {@code px}, node types at {@code tp}) to the sink as one shape. */

@@ -33,6 +33,7 @@ final class WmfWriter {
     private static final int GRID = 30000;
     private static final double FLATNESS = 0.25;
     private static final int PS_SOLID = 0, PS_NULL = 5, BS_SOLID = 0;
+    private static final int PS_ENDCAP_SQUARE = 0x100, PS_ENDCAP_FLAT = 0x200, PS_JOIN_BEVEL = 0x1000, PS_JOIN_MITER = 0x2000;
 
     private final ByteArrayOutputStream body = new ByteArrayOutputStream();
     private int maxRecord, words;
@@ -87,7 +88,7 @@ final class WmfWriter {
             VectorDrawing.Fill f = it.fill();
             VectorDrawing.Pen pen = it.pen();
             boolean behind = pen != null && pen.behind();
-            if (behind) stroke(path, pen, s);
+            if (behind) stroke(path, it.path(), pen, t, s);
             if (f.kind() != VectorDrawing.Fill.Kind.NONE) {
                 List<VectorDrawing.Stop> st = VectorDrawing.normalizedStops(f);
                 if (f.isGradient() && st.size() >= 2) {
@@ -96,7 +97,7 @@ final class WmfWriter {
                     fill(path, f.kind() == VectorDrawing.Fill.Kind.SOLID ? Exporter.opaqueColour(f) : st.isEmpty() ? f.rgb() : st.get(0).rgb());
                 }
             }
-            if (!behind) stroke(path, pen, s);
+            if (!behind) stroke(path, it.path(), pen, t, s);
         }
     }
 
@@ -147,14 +148,23 @@ final class WmfWriter {
         rec(0x0538, params);   // POLYPOLYGON
     }
 
-    private void stroke(Shape shape, VectorDrawing.Pen pen, double s) throws IOException {
+    /**
+     * {@code pen}'s outline of {@code shape} ({@code model} in WMF units by {@code t}, scale {@code s}).  Plain outlines
+     * are geometric pens with the outline's caps and joins; dashed and calligraphic ones, and outlines inside a
+     * PowerClip, are drawn as the area they cover.
+     */
+    private void stroke(Shape shape, Path2D model, VectorDrawing.Pen pen, AffineTransform t, double s) throws IOException {
         if (pen == null) return;
-        if (clip != null) {   // inside a PowerClip: the area the outline covers, clipped, as a fill
-            fill(new java.awt.BasicStroke((float) Math.max(1, pen.width() * s), java.awt.BasicStroke.CAP_ROUND,
-                    java.awt.BasicStroke.JOIN_ROUND).createStrokedShape(shape), pen.rgb());
+        if (clip != null || pen.calligraphic() || pen.dash() != null && pen.dash().length > 0) {
+            Path2D area = new Path2D.Double(pen.stroke(1 / s).createStrokedShape(model), t);
+            area.setWindingRule(Path2D.WIND_NON_ZERO);
+            fill(area, pen.rgb());
             return;
         }
-        usePen(PS_SOLID, (int) Math.max(1, Math.min(32767, Math.round(pen.width() * s))), pen.rgb());
+        int style = PS_SOLID
+                | switch (pen.cap()) { case java.awt.BasicStroke.CAP_SQUARE -> PS_ENDCAP_SQUARE; case java.awt.BasicStroke.CAP_BUTT -> PS_ENDCAP_FLAT; default -> 0; }
+                | switch (pen.join()) { case java.awt.BasicStroke.JOIN_BEVEL -> PS_JOIN_BEVEL; case java.awt.BasicStroke.JOIN_MITER -> PS_JOIN_MITER; default -> 0; };
+        usePen(style, (int) Math.max(1, Math.min(32767, Math.round(pen.width() * s))), pen.rgb());
         for (int[] p : polygons(shape, false)) {
             // POLYLINE holds at most 65535 points: split long lines, sharing a point so they join up
             int pts = p.length / 2;

@@ -7,6 +7,7 @@ import gallery.drawing.Drawing;
 import gallery.drawing.VectorDrawing;
 
 import javax.imageio.ImageIO;
+import java.awt.BasicStroke;
 import java.awt.Graphics2D;
 import java.awt.RenderingHints;
 import java.awt.geom.PathIterator;
@@ -230,22 +231,64 @@ public final class Exporter {
             }
             String d = svgPath(it.path());
             VectorDrawing.Pen pen = it.pen();
-            String strokeAttrs = pen == null ? "" : " stroke=\"" + hex(pen.rgb()) + "\" stroke-width=\"" + num(Math.max(pen.width(), 0.01))
-                    + "\" stroke-linejoin=\"round\" stroke-linecap=\"round\"";
-            if (pen != null && pen.behind()) {
-                // the outline is painted first and the fill covers its inner half: two elements, which every editor understands
-                body.append("<path d=\"").append(d).append("\" fill=\"none\"").append(strokeAttrs).append("/>\n");
-                strokeAttrs = "";
-            }
+            // an outline behind its fill, or a calligraphic one (the area its nib sweeps, filled), is its own element
+            boolean apart = pen != null && (pen.behind() || pen.calligraphic() || conical != null);
+            String strokeAttrs = pen == null || apart ? "" : svgStroke(pen);
+            String outline = apart ? svgOutline(pen, it.path(), d) : "";
+            if (pen != null && pen.behind()) { body.append(outline); outline = ""; }
             if (conical != null) {
-                body.append(conical);
-                if (!strokeAttrs.isEmpty()) body.append("<path d=\"").append(d).append("\" fill=\"none\"").append(strokeAttrs).append("/>\n");
+                body.append(conical).append(outline);
                 continue;
             }
             body.append("<path d=\"").append(d).append("\" fill=\"").append(fillAttr).append('"');
             if (f.kind() != VectorDrawing.Fill.Kind.NONE && !nonZero(it.path())) body.append(" fill-rule=\"evenodd\"");
-            body.append(strokeAttrs).append("/>\n");
+            body.append(strokeAttrs).append("/>\n").append(outline);
         }
+    }
+
+    /** The SVG stroke attributes for {@code pen} (not calligraphic). */
+    private static String svgStroke(VectorDrawing.Pen pen) {
+        double w = Math.max(pen.width(), 0.01);
+        StringBuilder sb = new StringBuilder(" stroke=\"").append(hex(pen.rgb())).append("\" stroke-width=\"").append(num(w))
+                .append("\" stroke-linejoin=\"").append(switch (pen.join()) { case BasicStroke.JOIN_ROUND -> "round"; case BasicStroke.JOIN_BEVEL -> "bevel"; default -> "miter"; })
+                .append("\" stroke-linecap=\"").append(switch (pen.cap()) { case BasicStroke.CAP_ROUND -> "round"; case BasicStroke.CAP_SQUARE -> "square"; default -> "butt"; }).append('"');
+        if (pen.join() == BasicStroke.JOIN_MITER) sb.append(" stroke-miterlimit=\"").append(num(VectorDrawing.Pen.MITER_LIMIT)).append('"');
+        float[] da = pen.dashArray(w);
+        if (da != null) {
+            sb.append(" stroke-dasharray=\"");
+            for (int i = 0; i < da.length; i++) sb.append(i > 0 ? " " : "").append(num(da[i]));
+            sb.append('"');
+        }
+        return sb.toString();
+    }
+
+    /** {@code pen}'s outline of {@code path} (SVG data {@code d}) as an element of its own. */
+    private static String svgOutline(VectorDrawing.Pen pen, Path2D path, String d) {
+        if (pen.calligraphic())
+            return "<path d=\"" + svgPath(calligraphy(pen, path)) + "\" fill=\"" + hex(pen.rgb()) + "\"/>\n";
+        return "<path d=\"" + d + "\" fill=\"none\"" + svgStroke(pen) + "/>\n";
+    }
+
+    /** The area a calligraphic pen's nib sweeps along {@code path}, to be filled (non-zero). */
+    private static Path2D calligraphy(VectorDrawing.Pen pen, Path2D path) {
+        return new Path2D.Double(pen.stroke(0).createStrokedShape(path));
+    }
+
+    /** PDF ({@code ps} false) or PostScript operators that draw {@code pen}'s outline of {@code p} ({@code path}: its operators). */
+    private static String strokeOps(VectorDrawing.Pen pen, Path2D p, String path, boolean ps) {
+        if (pen == null) return "";
+        if (pen.calligraphic()) {
+            String o = pdfPath(calligraphy(pen, p), ps);
+            return rgb01(pen.rgb()) + (ps ? " setrgbcolor\nnewpath\n" + o + "fill\n" : " rg\n" + o + "f\n");
+        }
+        double w = Math.max(pen.width(), 0.01);
+        float[] da = pen.dashArray(w);
+        StringBuilder sb = new StringBuilder(rgb01(pen.rgb())).append(ps ? " setrgbcolor " : " RG ").append(num(w))
+                .append(ps ? " setlinewidth " : " w ").append(pen.cap()).append(ps ? " setlinecap " : " J ")   // Java2D's cap and join numbers are PostScript's
+                .append(pen.join()).append(ps ? " setlinejoin [" : " j [");
+        if (da != null) for (int i = 0; i < da.length; i++) sb.append(i > 0 ? " " : "").append(num(da[i]));
+        sb.append(ps ? "] 0 setdash\nnewpath\n" : "] 0 d\n").append(path).append(ps ? "stroke\n" : "S\n");
+        return sb.toString();
     }
 
     /** A {@code <pattern>} repeating a tile from {@code a}: a bitmap as PNG data, vector art as its own SVG elements. */
@@ -349,9 +392,7 @@ public final class Exporter {
             if (it.picture() != null) { sb.append(picture.apply(it.picture())); continue; }
             String path = pdfPath(it.path(), ps);
             VectorDrawing.Pen pen = it.pen();
-            String stroke = pen == null ? "" : ps
-                    ? rgb01(pen.rgb()) + " setrgbcolor " + num(Math.max(pen.width(), 0.01)) + " setlinewidth\nnewpath\n" + path + "stroke\n"
-                    : rgb01(pen.rgb()) + " RG " + num(Math.max(pen.width(), 0.01)) + " w\n" + path + "S\n";
+            String stroke = strokeOps(pen, it.path(), path, ps);
             boolean behind = pen != null && pen.behind();
             if (behind) sb.append(stroke);
             if (it.fill().kind() != VectorDrawing.Fill.Kind.NONE)
@@ -455,7 +496,7 @@ public final class Exporter {
         // model is y-down: PDF y = (bottom - y) * s
         content.append("q\n").append(exact(s)).append(" 0 0 ").append(exact(-s)).append(' ')
                 .append(exact(-b.getX() * s)).append(' ').append(exact((b.getY() + b.getHeight()) * s)).append(" cm\n");
-        content.append("1 j 1 J\n");
+        content.append(num(VectorDrawing.Pen.MITER_LIMIT)).append(" M\n");
         List<VectorDrawing.Picture> pictures = new ArrayList<>();
         List<Object[]> patterns = new ArrayList<>();   // {Tile, anchor}
         pdfItems(v.items(), content, shadings, pictures, patterns);
@@ -501,7 +542,7 @@ public final class Exporter {
                     cell = "q " + exact(a.getWidth()) + " 0 0 " + exact(-a.getHeight()) + " 0 " + exact(a.getHeight()) + " cm /T1 Do Q\n";
                 } else {
                     java.awt.geom.AffineTransform m = artToTile(t, new Rectangle2D.Double(0, 0, a.getWidth(), a.getHeight()));
-                    cell = "q " + matrix(m) + " cm\n1 j 1 J\n" + tileOps(t.art().items(), false, pic -> {
+                    cell = "q " + matrix(m) + " cm\n" + num(VectorDrawing.Pen.MITER_LIMIT) + " M\n" + tileOps(t.art().items(), false, pic -> {
                         imgs.add(pic);
                         return "q " + matrix(unitToModel(pic)) + " cm /T" + imgs.size() + " Do Q\n";
                     }) + "Q\n";
@@ -573,7 +614,7 @@ public final class Exporter {
             String fillOp = nonZero(it.path()) ? "f\n" : "f*\n", clipOp = nonZero(it.path()) ? "W n\n" : "W* n\n";
             VectorDrawing.Fill f = it.fill();
             VectorDrawing.Pen pen = it.pen();
-            String strokeOps = pen == null ? "" : rgb01(pen.rgb()) + " RG " + num(Math.max(pen.width(), 0.01)) + " w\n" + path + "S\n";
+            String strokeOps = strokeOps(pen, it.path(), path, false);
             boolean behind = pen != null && pen.behind();
             if (behind) content.append(strokeOps);
             if (f.kind() != VectorDrawing.Fill.Kind.NONE) {
@@ -661,8 +702,7 @@ public final class Exporter {
             String fillOp = nonZero(it.path()) ? "fill\n" : "eofill\n", clipOp = nonZero(it.path()) ? "clip newpath\n" : "eoclip newpath\n";
             VectorDrawing.Fill f = it.fill();
             VectorDrawing.Pen pen = it.pen();
-            String strokeOps = pen == null ? "" : rgb01(pen.rgb()) + " setrgbcolor " + num(Math.max(pen.width(), 0.01))
-                    + " setlinewidth\nnewpath\n" + path + "stroke\n";
+            String strokeOps = strokeOps(pen, it.path(), path, true);
             boolean behind = pen != null && pen.behind();
             if (behind) sb.append(strokeOps);
             if (f.kind() != VectorDrawing.Fill.Kind.NONE) {
@@ -792,7 +832,7 @@ public final class Exporter {
                 .append("%%HiResBoundingBox: 0 0 ").append(num(b.getWidth() * s)).append(' ').append(num(b.getHeight() * s)).append('\n')
                 .append("%%LanguageLevel: 3\n%%Creator: Corel Gallery\n%%EndComments\n");
         sb.append("gsave\n[").append(exact(s)).append(" 0 0 ").append(exact(-s)).append(' ').append(exact(-b.getX() * s)).append(' ')
-                .append(exact((b.getY() + b.getHeight()) * s)).append("] concat\n1 setlinejoin 1 setlinecap\n");
+                .append(exact((b.getY() + b.getHeight()) * s)).append("] concat\n" + num(VectorDrawing.Pen.MITER_LIMIT) + " setmiterlimit\n");
         epsItems(v.items(), sb, new int[1]);
         sb.append("grestore\nshowpage\n%%EOF\n");
         return sb.toString();

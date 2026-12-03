@@ -82,7 +82,8 @@ Last updated 2026-11-17. Development notes: design decisions, measurements and k
   2026-12-02 the scale was rounded to 2 decimals (0.1152 -> 0.12: drawings ~4% too large and shifted) and colours to
   2 decimals.
 - WMF (`WmfWriter`): placeable WMF, drawing mapped to 30,000 units on its longest side, curves flattened to 0.25 unit,
-  even-odd fills (POLYPOLYGON, null pen), outlines as POLYLINEs with round joins/caps before or after the fill. Gradients:
+  even-odd fills (POLYPOLYGON, null pen), outlines as POLYLINEs before or after the fill, the pen carrying the outline's caps and joins (PS_ENDCAP_*,
+  PS_JOIN_*); dashed and calligraphic outlines, and outlines inside a PowerClip, as the area they cover. Gradients:
   one band per 8-bit colour step, each the shape intersected (`Area`) with everything from the band's start onwards
   (half-plane / disc), drawn in order so later bands paint over earlier ones. Abutting bands showed seams/moire in
   anti-aliasing viewers. Checked with Inkscape 1.4 on 30 drawings (10 plain, 10 linear, 10 radial): WMF and AI renders
@@ -115,9 +116,16 @@ exported; Approximated = drawn, but not as CorelDRAW does; Not done = missing fr
 
 | Feature | Status | CCX files | Examples |
 |---|---|---|---|
-| Solid fill | Done | 148,137 | `GALLERY1M11:Clipart/HOME/Housfurn/BIT0~100.CCX`<br>`GALLERY1M11:Clipart/FOOD/Fish/SALMON2.CCX`<br>`GALLERY1M13:Clipart/PEOPLE/Men/PE002854.CCX`<br>`GALLERY1M14:Clipart/Symbols/Yellow/JAPAN212.CCX`<br>`GALLERY1M13:Clipart/SPORTS/Hockey/HOCKEYG.CCX` |
+| Solid fill | Done | 148,136 | `GALLERY1M11:Clipart/HOME/Housfurn/BIT0~100.CCX`<br>`GALLERY1M11:Clipart/FOOD/Fish/SALMON2.CCX`<br>`GALLERY1M13:Clipart/PEOPLE/Men/PE002854.CCX`<br>`GALLERY1M14:Clipart/Symbols/Yellow/JAPAN212.CCX`<br>`GALLERY1M13:Clipart/SPORTS/Hockey/HOCKEYG.CCX` |
 | Outline | Done | 53,453 | `GALLERY1M11:Clipart/HOME/Housfurn/BIT0~100.CCX`<br>`GALLERY1M11:Clipart/FOOD/Fish/SALMON2.CCX`<br>`GALLERY1M13:Clipart/SPORTS/Hockey/HOCKEYG.CCX`<br>`GALLERY1M13:Clipart/Spec_occ/Holiday2/Holichrs/R09.CCX`<br>`GALLERY1M12:clipart/Police/TRAFFIC/Vehicles/2vcsp2db.CCX` |
-| Outline drawn behind its fill | Done | 15,727 | `GALLERY1M11:Clipart/Maps/EUROPE/Spain9.CCX`<br>`GALLERY1M11:Clipart/FOOD/Food2/FOOD293.CCX`<br>`GALLERY1M10:Clipart/Char_set/Fancy/FANCY022.CCX`<br>`GALLERY1M12:clipart/Misc/COOPER1/ANIMALS/POKCAT6.CCX`<br>`GALLERY1M09:Clipart/Asia/ASIAPPL/CBOY1.CCX` |
+| Outline drawn behind its fill | Done | 15,733 | `GALLERY1M11:Clipart/Maps/EUROPE/Spain9.CCX`<br>`GALLERY1M11:Clipart/FOOD/Food2/FOOD293.CCX`<br>`GALLERY1M10:Clipart/Char_set/Fancy/FANCY022.CCX`<br>`GALLERY1M12:clipart/Misc/COOPER1/ANIMALS/POKCAT6.CCX`<br>`GALLERY1M09:Clipart/Asia/ASIAPPL/CBOY1.CCX` |
+| Outline with butt (flat) ends | Done (thinner than a pixel: round) | 49,098 | `GALLERY1M11:Clipart/HOME/Housfurn/BIT0~100.CCX`<br>`GALLERY1M11:Clipart/FOOD/Fish/SALMON2.CCX`<br>`GALLERY1M13:Clipart/SPORTS/Hockey/HOCKEYG.CCX`<br>`GALLERY1M13:Clipart/Spec_occ/Holiday2/Holichrs/R09.CCX`<br>`GALLERY1M12:clipart/Police/TRAFFIC/Vehicles/2vcsp2db.CCX` |
+| Outline with square ends | Done | 628 | `GALLERY1M13:Clipart/Spec_occ/Christma/SKIER1.CCX`<br>`GALLERY1M13:Clipart/Prehist/Dinosaur/DINO_EGG.CCX`<br>`GALLERY1M10:Clipart/Crests/EUROPE/TIROL.CCX`<br>`GALLERY1M10:Clipart/Fam_tree/Animals/Ln_Demi.CCX`<br>`GALLERY1M10:Clipart/Charts/BOTTLES.CCX` |
+| Outline with mitred corners | Done (5 degree miter limit: unverified) | 44,336 | `GALLERY1M11:Clipart/HOME/Housfurn/BIT0~100.CCX`<br>`GALLERY1M11:Clipart/FOOD/Fish/SALMON2.CCX`<br>`GALLERY1M13:Clipart/SPORTS/Hockey/HOCKEYG.CCX`<br>`GALLERY1M13:Clipart/Spec_occ/Holiday2/Holichrs/R09.CCX`<br>`GALLERY1M12:clipart/Police/TRAFFIC/Vehicles/2vcsp2db.CCX` |
+| Outline with bevelled corners | Done | 5,284 | `GALLERY1M10:Clipart/Charts/TRAINGRF.CCX`<br>`GALLERY1M10:Clipart/Char_set/Fancy/FANCY022.CCX`<br>`GALLERY1M11:Clipart/Insects/Flying/FLYIN002.CCX`<br>`GALLERY1M13:Clipart/SPORTS/Individl/matador1.CCX`<br>`GALLERY1M13:Clipart/PEOPLE/MISC/MISC0022.CCX` |
+| Dashed outline | Done | 617 | `GALLERY1M11:Clipart/Maps/MIDEAST/Yemen9.CCX`<br>`GALLERY1M11:Clipart/Maps/USA/KANSASCY.CCX`<br>`GALLERY1M10:Clipart/Charts/CARC.CCX`<br>`GALLERY1M11:Clipart/Maps/EUROPE/BALTCSEA.CCX`<br>`GALLERY1M10:Clipart/Dental/Teeth/CROWN.CCX` |
+| Calligraphic pen (nib stretched or turned) | Done (exports: the outline as a filled shape) | 2,198 | `GALLERY1M09:Clipart/Awards/Ribbons/SYMB531.CCX`<br>`GALLERY1M13:Clipart/PEOPLE/Humorous/HUMOR188.CCX`<br>`GALLERY1M10:Clipart/Char_set/Medievl0/MCR.ccx`<br>`GALLERY1M13:Clipart/PEOPLE/Bus_men/MANFRONT.CCX`<br>`GALLERY1M09:Clipart/Animals/Wild/WEASEL.CCX` |
+| Arrowheads | Done (checked against CorelDRAW exports) | 101 | `GALLERY1M10:Clipart/Charts/CLOCKS.CCX`<br>`GALLERY1M13:Clipart/Signs/TRAFFIC/DPX.CCX`<br>`GALLERY1M11:Clipart/MEDICAL/Endocrin/PANCREA3.CCX`<br>`GALLERY1M13:Clipart/PEOPLE/Bus_men/BOSSBACK.CCX`<br>`GALLERY1M11:Clipart/MEDICAL/Muscskel/cranium2.CCX` |
 | Linear fountain fill | Done | 3,607 | `GALLERY1M10:Clipart/Char_set/Fancy/FANCY022.CCX`<br>`GALLERY1M11:Clipart/Insects/Flying/FLYIN002.CCX`<br>`GALLERY1M13:Clipart/SPORTS/Individl/matador1.CCX`<br>`GALLERY1M13:Clipart/PEOPLE/MISC/MISC0022.CCX`<br>`GALLERY1M10:Clipart/COMMUNIC/Hands/HANDS067.CCX` |
 | Linear fountain with edge pad | Done | 988 | `GALLERY1M10:Clipart/Charts/CARC.CCX`<br>`GALLERY1M14:Clipart/TRANSPOR/Vans/EU_VAN4.CCX`<br>`GALLERY1M10:Clipart/BORDERS/FRAMES/FRAME082.CCX`<br>`GALLERY1M14:Clipart/TRANSPOR/Misc/SUBMRIN2.CCX`<br>`GALLERY1M11:Clipart/Office/Supplies/STUFF080.CCX` |
 | Radial fountain fill | Done | 755 | `GALLERY1M13:Clipart/PEOPLE/MISC/MISC0022.CCX`<br>`GALLERY1M10:Clipart/Designs/DECOR4.CCX`<br>`GALLERY1M09:Clipart/Birds/Watrfowl/ALBATRST.CCX`<br>`GALLERY1M09:Clipart/Birds/Songbrds/BACHWARB.CCX`<br>`GALLERY1M13:Clipart/SPORTS/Cycling/BIKE0009.CCX` |
@@ -134,7 +142,7 @@ exported; Approximated = drawn, but not as CorelDRAW does; Not done = missing fr
 | Embedded bitmap, 24-bit RGB | Done | 2 | `GALLERY1M09:Clipart/Bonus/12-05/spab007d.CCX`<br>`GALLERY1M09:Clipart/Bonus/13-06/spsi300d.CCX` |
 | Embedded bitmap, 8-bit palette | Done | 2 | `GALLERY1M09:Clipart/Cards/Birthday/abstract.CCX`<br>`GALLERY1M09:Clipart/Cards/Congratu/home.CCX` |
 | Bitmap inside a 'proc' (a fill's tile) | Done: used by the fill, not drawn in place | 6 | `GALLERY1M10:Clipart/COMPUTER/Internet/netsurf.CCX`<br>`GALLERY1M10:Clipart/FAITH/nat_2.CCX`<br>`GALLERY1M10:Clipart/Fam_tree/Template/BOOKPLA3.CCX`<br>`GALLERY1M13:Clipart/TOOLS/Power/ORBITSND.CCX`<br>`GALLERY1M10:Clipart/COMPUTER/Internet/surferA.CCX` |
-| Texture / pattern fill (fill types 6, 7, 10, 11) | Done (PostScript fill, 1 shape: outline only) | 38 | `GALLERY1M10:Clipart/Fam_tree/Inanimat/Wp_Crsd6.CCX`<br>`GALLERY1M10:Clipart/Charts/PLTNCHRT.CCX`<br>`GALLERY1M11:Clipart/FISH/JUMPFISH.CCX`<br>`GALLERY1M09:Clipart/BUILDING/Residnl/VCTORIAN.CCX`<br>`GALLERY1M10:Clipart/BORDERS/Animals/TURTLE.CCX` |
+| Texture / pattern fill (fill types 6, 7, 10, 11) | Done (PostScript fill, 1 shape: outline only, as Corel's WMF export leaves it out) | 38 | `GALLERY1M10:Clipart/Fam_tree/Inanimat/Wp_Crsd6.CCX`<br>`GALLERY1M10:Clipart/Charts/PLTNCHRT.CCX`<br>`GALLERY1M11:Clipart/FISH/JUMPFISH.CCX`<br>`GALLERY1M09:Clipart/BUILDING/Residnl/VCTORIAN.CCX`<br>`GALLERY1M10:Clipart/BORDERS/Animals/TURTLE.CCX` |
 | Text (codes -20/-21, -65, -70..-73, -85, -98..-102) | Done (as outlines; disc and system fonts) | 1,732 | `GALLERY1M11:Clipart/Maps/EUROPE/Spain9.CCX`<br>`GALLERY1M11:Clipart/Maps/Contnent/sa.CCX`<br>`GALLERY1M11:Clipart/FOOD/MENUS/takeout.CCX`<br>`GALLERY1M11:Clipart/Maps/CNTLAMER/BELIZBAS.CCX`<br>`GALLERY1M11:Clipart/Maps/ASIA/SPRATLY.CCX` |
 | Embedded object (codes -22/-23) | Done (a pattern tile's art, drawn in the tile) | 13 | `GALLERY1M10:Clipart/Charts/PLTNCHRT.CCX`<br>`GALLERY1M11:Clipart/FISH/JUMPFISH.CCX`<br>`GALLERY1M09:Clipart/BUILDING/Residnl/VCTORIAN.CCX`<br>`GALLERY1M10:Clipart/BORDERS/Animals/TURTLE.CCX`<br>`GALLERY1M09:Clipart/Cards/Christma/CARD08.CCX` |
 | BeginProcedure / EndSection (codes -17/-18) | Ignored | 74 | `GALLERY1M09:Clipart/AFRICA/Tiles/BUCK01.CCX`<br>`GALLERY1M10:Clipart/Charts/PLTNCHRT.CCX`<br>`GALLERY1M11:Clipart/FISH/JUMPFISH.CCX`<br>`GALLERY1M10:Clipart/FAITH/CHOIR.CCX`<br>`GALLERY1M09:Clipart/AFRICA/Eastereg/EASTEG15.CCX` |
@@ -162,7 +170,7 @@ exported; Approximated = drawn, but not as CorelDRAW does; Not done = missing fr
 - Art: CCX/CMX -> `CompactDrawing`, thumbnails only (exports, copy, drag-out, preview and Quick Look always decode a
   full `VectorDrawing`). Four arrays: `data` (segment types 2 bits each, then coordinates as zigzag varint deltas from
   the previous x/y, restarting at 0 for each shape: lossless, ~1.07 B per coordinate instead of 2), `index` (per shape:
-  first segment, first coordinate byte << 1 | outline-behind flag), `paint` (fill Paint + pen Color per shape, built at
+  first segment, first coordinate byte << 1 | outline-behind flag), `paint` (fill Paint + `VectorDrawing.Pen` per shape, built at
   decode time), `penWidth` (float). The PathIterator decodes as it walks; one reusable Shape/PathIterator per draw.
   ~13 KB per drawing (old layout ~25 KB, same 3,000 files). Renders pixel-identically to `VectorDrawing` (checked on
   3,000 random files at 64/128/256, with drawings rebuilt in recycled arrays).
@@ -246,7 +254,8 @@ TextFrame, -99/-100 Begin/EndParagraph, -101 CharInfo, -102 Characters: ignored)
   in 'rfnt'), u16 size (text units, = em size), s32 character angle (0.1 degree; text on a path: e.g. COLPHN53), u8.
   Size 0 occurs (DAY00003's "00" placeholders): not drawn, as in Corel's preview.
 - -65 DrawChars: u16 n, n characters (Windows-1252 codes widened to 16 bits: 0x80-0x9F mapped; a few Mac-made files
-  use Mac Roman, e.g. FTHR_DAY's 0xD5 = an apostrophe, left as Õ), n x (s16 x, s16 y) origins (text units, y up; lines
+  use Mac Roman: 0xD5 occurs only as an apostrophe, in 5 files such as FTHR_DAY, so it is read as ’; the header can't
+  tell them apart, its OS string always says Windows 3.1), n x (s16 x, s16 y) origins (text units, y up; lines
   of a paragraph differ in y). Length exactly 2 + 6n in all 103,888.
 - 'rfnt' (resource chunk after the page): entries of u16 name length, name (NUL-terminated), u16, u16 style, 10 bytes
   PANOSE. Style: 0x10 regular, 0x20 italic, 0x400 bold, 0x800 bold italic (all checked against PANOSE), 0x40/0x80 for
@@ -258,7 +267,7 @@ font of that name, else serif/sans-serif/monospaced by name) at its origin, turn
 matrix; one non-zero shape per run (glyph contours overlap; every writer fills non-zero shapes non-zero), quadratic
 curves raised to cubics, through `Sink.shape` (full precision: glyphs need more than whole CMX units; CompactDrawing
 keeps the shape as a one-item VectorDrawing). Against Corel's previews (300 text files): 17.33 -> 15.48, 279 better,
-2 slightly worse (FTHR_DAY: the Mac-Roman apostrophe; 1mbuoyrs: preview noise). Decoding Spain9 (a map) takes 4 ms.
+2 slightly worse (FTHR_DAY: the Mac-Roman apostrophe, since fixed; 1mbuoyrs: preview noise). Decoding Spain9 (a map) takes 4 ms.
 Exports carry the text as outlines (not editable as text; no fonts needed); 5 files rendered by Inkscape and
 Ghostscript match the app. DiscFonts' index (fonts.ser, ~90 KB) takes ~3 s to build once.
 
@@ -349,12 +358,41 @@ pixel, 1,024-entry colour table). Exports: conical has no equivalent in SVG/PDF/
 Python/unicorn oracle on 9 samples; ~0.4–0.6 s per photo. Output RGB top-down, stride rounded to 4 (all samples 384x256, so
 odd widths untested). A pure algorithm port stays optional.
 
+## Outlines: caps, joins, dashes, calligraphic pens, arrowheads
+Layouts as libcdr reads them. 'rotl' (outlines): u16 n, then 6 u16 refs each (line style, screen, colour, arrowheads,
+pen, dash). 'rott' (line styles): u8 spec (1 none, 2 solid, 4 dashed, 0x20 scales with the object), u8 caps (low
+nibble: 0 butt, 1 round, 2 square) and joins (high nibble: 0 miter, 1 round, 2 bevel). 'rdot' (dashes): u16 n, n x
+u16 lengths in line widths, dash and gap alternately. 'rpen': u16 width, u16 aspect (%), s16 angle (0.1 degree), 2
+bytes, matrix (u16 type; if > 1, six LE doubles). 'rota': u16 n, n x (u16 start arrow, u16 end arrow) into 'rarw':
+u16 n, n x (s16 x, s16 y), n node types, u16 pullback; the tip at the origin pointing along +x, y up.
+Model: `VectorDrawing.Pen(rgb, width, behind, cap, join, dash, nib)`. The nib is the pen's matrix turned by its angle
+and squashed by its aspect; when its two scales agree (almost every pen) it reduces to a width (x sqrt|det|),
+otherwise the pen is calligraphic and strokes in nib space (the stroked outline of a round pen, mapped by the nib).
+Miter limit: 5 degrees (1/sin 2.5 = 22.9), unverified: the previews score 5, 15, 30 and 45 degrees within 0.01. Lines
+thinner than the smallest visible width are drawn with round ends and corners, as Corel's (and Windows') one-pixel
+pens draw them: with butt ends these scored worse against the previews (changed files 12.99 -> 12.93).
+Arrowheads (checked against CorelDRAW's own WMF exports in `reference/corel-wmf`, see reference/README.md): closed
+parts filled, open parts stroked; scale as libcdr: 1000 arrow units = 2 x line width, the width at least 0.028 inch
+(matches Corel to the unit in BPX, MASK01 and MASK01's scaled pen). Placement: CorelDRAW shortens the line by sliding
+each arrowed end node back along its direction by the pullback, the tip at the old node; when an end has not that
+much room (its neighbouring point, a control point for a curve, is nearer than the pullback; or a single segment's two
+pullbacks overlap), the line is kept whole and the arrows are pushed out by the pullback instead. That rule matches
+all 6 arrowed lines in BPX, MASK01 and PUPPETS (3 shortened, 3 pushed out), and SKELETN2's 11 dots land exactly; pulling back by a fraction of the room,
+as first written, put BPX's arc arrows ~90 units short of their ends and MASK01's 400 units out.
+Against Corel's previews (1,500 files): 13.606 -> 13.607 (14 better, 22 worse by small amounts, the rest equal).
+Thumbnails pixel-identical (1,500 files). Exports: SVG stroke-linecap/linejoin/miterlimit/dasharray; PDF/AI J/j/M/d;
+EPS setlinecap/setlinejoin/setmiterlimit/setdash; calligraphic outlines as filled shapes in every format; WMF as above.
+8 files (calligraphic, dashed, square-capped, arrows) rendered by Inkscape (SVG, WMF) and Ghostscript (PDF, EPS) match
+the app.
+
 ## Not done / ideas
 - Text: done (see the Text section). Clipping would be 88-90
   (AddClippingRegion, RemoveLastClippingRegion, ClearClipping): none in all 152,822 files. Also ignored, harmlessly: -17
   BeginProcedure / -18 EndSection (proc markers); -22/-23 Begin/EndEmbedded (13 files) only ever wrap the art inside a
   full-colour pattern's tile proc (payload always 01 00 00 00 00 00 00 00; 303 shapes, 18 groups, 1 bitmap), which is
-  drawn as the tile; PostScript fills (fill type 6, 1 shape: outline only). See the feature table for examples of each. .cdr/.wmf/.emf input.
+  drawn as the tile; PostScript fills (fill type 6, 1 shape, COMPU05's /CircleGrid with 12 12 12 40 40: outline only).
+  CorelDRAW's own WMF export of COMPU05 leaves that shape out entirely; it lies on a black column, so ours (a black
+  outline on black) looks the same, and Corel's bitmap export of it shows that column plain black too. See the feature table for examples of each. .cdr/.wmf/.emf input.
 - Untested: portrait/odd-width WI.
 - Possible follow-ups: multi-select copy/export; copy as SVG text; more duplicate recall for differently named files;
   per-folder "hide duplicates" explanation in UI.

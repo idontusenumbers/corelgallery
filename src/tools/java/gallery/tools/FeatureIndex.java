@@ -26,6 +26,7 @@ public final class FeatureIndex {
         final Set<Integer> codes = new HashSet<>(), fillTypes = new HashSet<>();
         final List<RawCmx.Fountain> fountains = new ArrayList<>();
         boolean outline, otherAttributes, container, lens, proc, jumpOverList, jumpOverProc, behind, undecodable;
+        boolean buttCap, squareCap, miterJoin, bevelJoin, dashed, calligraphic, arrows;
         final Set<String> images = new HashSet<>();   // "1-bit", "24-bit", "8-bit palette", "in proc"
     }
 
@@ -35,6 +36,13 @@ public final class FeatureIndex {
             new Feature("Solid fill", "Done", f -> f.fillTypes.contains(1)),
             new Feature("Outline", "Done", f -> f.outline),
             new Feature("Outline drawn behind its fill", "Done", f -> f.behind),
+            new Feature("Outline with butt (flat) ends", "Done (thinner than a pixel: round)", f -> f.buttCap),
+            new Feature("Outline with square ends", "Done", f -> f.squareCap),
+            new Feature("Outline with mitred corners", "Done (5 degree miter limit: unverified)", f -> f.miterJoin),
+            new Feature("Outline with bevelled corners", "Done", f -> f.bevelJoin),
+            new Feature("Dashed outline", "Done", f -> f.dashed),
+            new Feature("Calligraphic pen (nib stretched or turned)", "Done (exports: the outline as a filled shape)", f -> f.calligraphic),
+            new Feature("Arrowheads", "Done (checked against CorelDRAW exports)", f -> f.arrows),
             new Feature("Linear fountain fill", "Done", f -> any(f, x -> x.type() == 0)),
             new Feature("Linear fountain with edge pad", "Done", f -> any(f, x -> x.type() == 0 && x.pad() > 0)),
             new Feature("Radial fountain fill", "Done", f -> any(f, x -> x.type() == 1)),
@@ -52,7 +60,7 @@ public final class FeatureIndex {
             new Feature("Embedded bitmap, 24-bit RGB", "Done", f -> f.images.contains("24-bit")),
             new Feature("Embedded bitmap, 8-bit palette", "Done", f -> f.images.contains("8-bit palette")),
             new Feature("Bitmap inside a 'proc' (a fill's tile)", "Done: used by the fill, not drawn in place", f -> f.images.contains("in proc")),
-            new Feature("Texture / pattern fill (fill types 6, 7, 10, 11)", "Done (PostScript fill, 1 shape: outline only)",
+            new Feature("Texture / pattern fill (fill types 6, 7, 10, 11)", "Done (PostScript fill, 1 shape: outline only, as Corel's WMF export leaves it out)",
                     f -> f.fillTypes.stream().anyMatch(t -> t > 2)),
             new Feature("Text (codes -20/-21, -65, -70..-73, -85, -98..-102)", "Done (as outlines; disc and system fonts)", f -> f.codes.contains(-102) || f.codes.contains(-65)),
             new Feature("Embedded object (codes -22/-23)", "Done (a pattern tile's art, drawn in the tile)", f -> f.codes.contains(-22)),
@@ -133,11 +141,51 @@ public final class FeatureIndex {
         f.fountains.addAll(RawCmx.fountains(pg));
         try {
             VectorDrawing v = CcxDecoder.decode(d);
-            for (VectorDrawing.Item it : v.items()) if (it.pen() != null && it.pen().behind()) { f.behind = true; break; }
+            pens(v.items(), f);
         } catch (Exception e) {
             f.undecodable = true;
         }
+        f.arrows = arrows(pg, end);
         return f;
+    }
+
+    private static void pens(List<VectorDrawing.Item> items, Facts f) {
+        for (VectorDrawing.Item it : items) {
+            if (it.clip() != null) pens(it.clip().contents().items(), f);
+            VectorDrawing.Pen p = it.pen();
+            if (p == null) continue;
+            f.behind |= p.behind();
+            f.buttCap |= p.cap() == java.awt.BasicStroke.CAP_BUTT;
+            f.squareCap |= p.cap() == java.awt.BasicStroke.CAP_SQUARE;
+            f.miterJoin |= p.join() == java.awt.BasicStroke.JOIN_MITER;
+            f.bevelJoin |= p.join() == java.awt.BasicStroke.JOIN_BEVEL;
+            f.dashed |= p.dash() != null;
+            f.calligraphic |= p.calligraphic();
+        }
+    }
+
+    /** Whether an outline ('rotl', 12-byte entries, arrowheads at +6) refers to an arrowhead pair ('rota') with an arrow in it. */
+    private static boolean arrows(byte[] pg, int from) {
+        int rotl = chunk(pg, from, "rotl"), rota = chunk(pg, from, "rota");
+        if (rotl < 0 || rota < 0) return false;
+        int na = RawCmx.u16(pg, rota + 8);
+        for (int i = 0, n = RawCmx.u16(pg, rotl + 8); i < n && rotl + 10 + 12 * i + 12 <= pg.length; i++) {
+            int ah = RawCmx.u16(pg, rotl + 10 + 12 * i + 6);
+            if (ah < 1 || ah > na || rota + 10 + 4 * ah > pg.length) continue;
+            if (RawCmx.u16(pg, rota + 6 + 4 * ah) != 0 || RawCmx.u16(pg, rota + 8 + 4 * ah) != 0) return true;
+        }
+        return false;
+    }
+
+    /** The offset of the resource chunk {@code id} after the page block, or -1. */
+    private static int chunk(byte[] pg, int from, String id) {
+        for (int p = from; p + 8 <= pg.length; ) {
+            long len = RawCmx.u32(pg, p + 4);
+            if (pg[p] == id.charAt(0) && pg[p + 1] == id.charAt(1) && pg[p + 2] == id.charAt(2) && pg[p + 3] == id.charAt(3)) return p;
+            if (pg[p] == 'L' && pg[p + 1] == 'I' && pg[p + 2] == 'S' && pg[p + 3] == 'T') { p += 12; continue; }   // descend
+            p += 8 + (int) (len + (len & 1));
+        }
+        return -1;
     }
 
     private static void walk(byte[] pg, int p, int end, int depth, Facts f) {
