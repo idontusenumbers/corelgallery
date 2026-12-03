@@ -112,3 +112,4 @@ Clipart/HOME/Livingr2/LAMP2.CCX	spurs and sub-pixel slivers that Windows drew as
 clipart/Police/CRIME/Furnitre/1fshower.CCX	stale preview: its line from the centre to the right edge is not in the file
 Clipart/Designs/Designs/B29E.CCX	white stripes leave blue gaps under a pixel wide at preview size; the unsmoothed preview loses them
 /BRD20074.CCX	scroll-end subpaths cancel out (even-odd): the Gallery viewer's export draws none either (reference/corel-wmf/BRD20074.WMF); the preview shows only their edges
+Clipart/SPACE/SPACE/SPC065.CCX	stale preview: an earlier pose, with a pink line no longer in the file

@@ -135,11 +135,35 @@ public final class CcxDecoder {
         Rectangle2D contentBounds();
     }
 
-    /** {@code b} grown by half {@code pen}'s width, as far as its outline reaches past the path (G1's thick letters). */
-    static Rectangle2D withPen(Rectangle2D b, VectorDrawing.Pen pen) {
-        if (pen == null) return b;
-        double h = pen.drawnWidth() / 2;
-        return new Rectangle2D.Double(b.getX() - h, b.getY() - h, b.getWidth() + 2 * h, b.getHeight() + 2 * h);
+    /**
+     * What {@code n} shapes show, as one box: each shape's box grown by half its outline's width, then, for mitred,
+     * square-ended and calligraphic outlines at the edge of that (whose corners, ends and nib reach further: THERM_CD
+     * by 7%), the exact outline, so nothing is cropped.  {@code shape(i)} may reuse one path object between calls.
+     */
+    static Rectangle2D shown(int n, java.util.function.IntFunction<java.awt.Shape> shape, java.util.function.IntFunction<VectorDrawing.Pen> pen) {
+        Rectangle2D[] box = new Rectangle2D[n];
+        Rectangle2D u = null;
+        for (int i = 0; i < n; i++) {
+            Rectangle2D b = shape.apply(i).getBounds2D();
+            VectorDrawing.Pen p = pen.apply(i);
+            double h = p == null ? 0 : p.drawnWidth() / 2;
+            box[i] = b = new Rectangle2D.Double(b.getX() - h, b.getY() - h, b.getWidth() + 2 * h, b.getHeight() + 2 * h);
+            u = u == null ? b : u.createUnion(b);
+        }
+        if (u == null) return null;
+        Rectangle2D all = (Rectangle2D) u.clone();
+        for (int i = 0; i < n; i++) {
+            VectorDrawing.Pen p = pen.apply(i);
+            if (p == null || p.join() != BasicStroke.JOIN_MITER && p.cap() != BasicStroke.CAP_SQUARE && !p.calligraphic()) continue;
+            double reach = p.drawnWidth() * VectorDrawing.Pen.MITER_LIMIT / 2;   // how far a corner may stick out
+            Rectangle2D b = box[i];
+            if (b.getMinX() - reach < all.getMinX() || b.getMaxX() + reach > all.getMaxX() || b.getMinY() - reach < all.getMinY()
+                    || b.getMaxY() + reach > all.getMaxY())
+                u.add(p.stroke(0).createStrokedShape(shape.apply(i)).getBounds2D());
+        }
+        // out to whole units: the two path forms (full and compact) stroke a hair apart, and thumbnails must match
+        double x0 = Math.floor(u.getMinX()), y0 = Math.floor(u.getMinY());
+        return new Rectangle2D.Double(x0, y0, Math.ceil(u.getMaxX()) - x0, Math.ceil(u.getMaxY()) - y0);
     }
 
     /** Builds a VectorDrawing: one Path2D per shape. */
@@ -162,14 +186,7 @@ public final class CcxDecoder {
         @Override public void image(VectorDrawing.Picture picture) { items.add(VectorDrawing.Item.of(picture)); }
         @Override public void clip(VectorDrawing.Clip clip) { items.add(VectorDrawing.Item.of(clip)); }
         @Override public void shape(Path2D path, VectorDrawing.Fill fill, VectorDrawing.Pen pen) { items.add(new VectorDrawing.Item(path, fill, pen)); }
-        @Override public Rectangle2D contentBounds() {
-            Rectangle2D u = null;
-            for (VectorDrawing.Item it : items) {
-                Rectangle2D b = withPen(it.path().getBounds2D(), it.pen());
-                u = u == null ? b : u.createUnion(b);
-            }
-            return u;
-        }
+        @Override public Rectangle2D contentBounds() { return shown(items.size(), i -> items.get(i).path(), i -> items.get(i).pen()); }
     }
 
     /** Decompresses the page chunk (with the resource tables following it) into {@code s.page}; returns its length. */
@@ -576,6 +593,13 @@ public final class CcxDecoder {
         return s.builder.build(bounds);
     }
 
+    /**
+     * Decodes into {@code sink} and returns the drawing's frame: what it shows (fills and outlines with their width,
+     * nothing invisible), so it fills its frame with no margin and nothing cropped, as clipart placed in another
+     * document should.  The page box CorelDRAW stored is used only for a drawing that shows nothing: it is often the
+     * artwork's own box anyway (cards, calendars, character sets: within a few percent), but sometimes a whole sheet
+     * the artwork sits in a corner of, or a stale box smaller than the artwork.
+     */
     private static Rectangle2D decode(byte[] d, int len, Scratch s, Sink sink, StringBuilder text) throws IOException {
         Map<String, Chunk> top = topLevel(d, len);
         int plen = pageBlock(d, len, top, s);
@@ -591,22 +615,16 @@ public final class CcxDecoder {
         Map<VectorDrawing.Pen, Arrow[]> arrows = new IdentityHashMap<>();
         VectorDrawing.Pen[] outlinePens = pens(page, tab, cols, arrows, penWidthFixes(d, len));
 
-        Rectangle2D[] pageBox = new Rectangle2D[2];   // [1] set when a proc chunk was expanded
+        Rectangle2D[] pageBox = new Rectangle2D[1];   // the stored page box, from BeginPage
         Ctx ctx = new Ctx(page, psz, plen, jumpBase(top), cols, outlinePens);
         ctx.arrows.putAll(arrows);
         ctx.text = text;
         records(ctx, 8, psz, sink, pageBox, 0);
         ctx.flushText();
-        Rectangle2D box = pageBox[0];
-        Rectangle2D drawn = sink.contentBounds();
-        if (drawn != null && ctx.extent != null) drawn = drawn.createUnion(ctx.extent);
-        if (box == null || box.getWidth() <= 0 || box.getHeight() <= 0 || pageBox[1] != null || drawn != null && !near(box, drawn)) {
-            Rectangle2D u = drawn;
-            if (u != null) box = u;
-            else if (box == null || box.getWidth() <= 0 || box.getHeight() <= 0)
-                throw new IOException("Drawing is empty");
-        }
-        return box;
+        Rectangle2D shown = sink.contentBounds(), box = pageBox[0];
+        if (shown != null) return shown;
+        if (box != null && box.getWidth() > 0 && box.getHeight() > 0) return box;
+        throw new IOException("Drawing is empty");
     }
 
     /**
@@ -693,18 +711,6 @@ public final class CcxDecoder {
 
         /** Above 0 while a vector tile's or PowerClip's own art is read: bitmaps in it are part of that art. */
         int tileArt;
-        /**
-         * What else belongs to the drawing's extent (y down), or null: invisible shapes and text boxes, which Corel
-         * counted when it framed drawings.
-         */
-        Rectangle2D extent;
-
-        /** Adds CMX point (x, y), grown by {@code pad} on every side. */
-        void extent(int x, int y, double pad) {
-            Rectangle2D r = new Rectangle2D.Double(x - pad, -y - pad, 2 * pad, 2 * pad);
-            if (extent == null) extent = r;
-            else extent.add(r);
-        }
         /** Where the drawing's text goes, or null; its characters as drawn, {x, y, em size (CMX units), char}. */
         StringBuilder text;
         final List<double[]> chars = new ArrayList<>();
@@ -850,7 +856,6 @@ public final class CcxDecoder {
                 long len = u32(page, p + 4);
                 int end = (int) Math.min(psz, p + 8 + len);
                 if (!c.claims(p, end)) {   // a pattern's tile is drawn by its fill, not here
-                    pageBox[1] = new Rectangle2D.Double();
                     if (depth < 8) records(c, p + 8, end, sink, pageBox, depth + 1);
                 }
                 p = end + (int) (len & 1);
@@ -1174,11 +1179,7 @@ public final class CcxDecoder {
         VectorDrawing.Pen pen = at.pen();
         VectorDrawing contents = at.contents();
         q = at.next();
-        if (fill.kind() == VectorDrawing.Fill.Kind.NONE && pen == null && contents == null) {   // invisible (page frames etc.)
-            if (q + 2 <= end)   // still part of the drawing's extent, as Corel framed it
-                for (int i = 0, n = u16(d, q); i < n && q + 6 + 4 * i <= end; i++) c.extent(s16(d, q + 2 + 4 * i), s16(d, q + 4 + 4 * i), 0);
-            return;
-        }
+        if (fill.kind() == VectorDrawing.Fill.Kind.NONE && pen == null && contents == null) return;   // invisible (page frames etc.)
         if (q + 2 > end) return;
         int n = u16(d, q);
         q += 2;
@@ -1224,8 +1225,6 @@ public final class CcxDecoder {
         Attrs at = attributes(c, q, end, depth);
         if (at == null || at.next() + 2 > end) return null;
         AffineTransform t = matrix(c.page, at.next(), end);
-        int box = at.next() + (u16(c.page, at.next()) <= 1 ? 2 : 50);   // the text's box, which Corel framed too
-        if (box + 8 <= end) { c.extent(s16(c.page, box), s16(c.page, box + 2), 0); c.extent(s16(c.page, box + 4), s16(c.page, box + 6), 0); }
         if (t == null || at.fill().kind() == VectorDrawing.Fill.Kind.NONE && at.pen() == null) return null;
         return new TextState(at.fill(), at.pen(), t);
     }
@@ -1458,7 +1457,7 @@ public final class CcxDecoder {
                 List<int[]> ring = new ArrayList<>();
                 for (int[] p : pts) if (ring.isEmpty() || !same(ring.get(ring.size() - 1), p)) ring.add(p);
                 while (ring.size() > 1 && same(ring.get(0), ring.get(ring.size() - 1))) ring.remove(ring.size() - 1);
-                boolean spur = false;   // (a ring of two points is kept: Corel frames such lines in, Z1535, WATRM113)
+                boolean spur = ring.size() < 3;   // a line out and back with nothing else (K2's blend steps): covers nothing
                 for (boolean found = true; found && ring.size() >= 3; ) {   // drop A, V, A down to A, cyclically
                     found = false;
                     for (int k = 0; k < ring.size() && ring.size() >= 3; k++) {
@@ -1495,17 +1494,6 @@ public final class CcxDecoder {
         return b;
     }
 
-    /**
-     * Whether the stored page box and the drawing's own extent agree to 5% of the box's size on every side.  Where they
-     * do not, Corel framed its previews by the drawing (traffic signs on a page wider than the sign; alphabet letters
-     * whose spurs stretched the stored box): over all files, 784 previews match the drawing's extent better, 228 the
-     * stored box.
-     */
-    private static boolean near(Rectangle2D box, Rectangle2D drawn) {
-        double tol = 0.05 * Math.max(box.getWidth(), box.getHeight());
-        return Math.abs(box.getMinX() - drawn.getMinX()) < tol && Math.abs(box.getMaxX() - drawn.getMaxX()) < tol
-                && Math.abs(box.getMinY() - drawn.getMinY()) < tol && Math.abs(box.getMaxY() - drawn.getMaxY()) < tol;
-    }
 
     /**
      * Whether a shape's points all lie on one horizontal or vertical line: filled, it covers nothing, but Windows (and so

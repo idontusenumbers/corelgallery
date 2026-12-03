@@ -38,7 +38,10 @@ Last updated 2026-11-17. Development notes: design decisions, measurements and k
     previews drop thin lines; COLOR_ME and ImagClub are almost all this). Latest run: 20,075 set aside (19,966 line
     art), 83 unexplained files over 0.3. Also set aside: sparse drawings (under a quarter of the pixels inked)
     whose preview has under 70% of our ink, thin coloured lines the preview dropped (486 files; were we missing
-    shapes, the preview would have more ink). After that: 49 unexplained over 0.3, the rest mostly framing variants.
+    shapes, the preview would have more ink). And navy-silhouette previews, recognised as over a tenth of the
+    pixels navy where our render is light (232 files, mostly Japan and China; the Maine flag, really navy, is not).
+    After that: 37 unexplained over 0.3, all looked at: framing variants, thin lines the preview dropped, Symbols
+    page framing, stale previews (NOTEPAPR, 2ocone1, SPC065). No decoding errors among them.
     `./gradlew previewCheckAll` runs it on every file.  First run (3,000 files): 2,930 under 0.1; the top of the list is
     line art whose previews drop thin lines, stale previews (G1), and real candidates (mojiusi, BUDGET2, BTLNOTE).
   - `RegressionCheck record [files|all] | check`: checksums of every output (render at 256 px, thumbnail at 128 px,
@@ -264,20 +267,21 @@ BIRD669, CORALRFF, OWL_MOON, romn0017): mean abs diff 1.3–3.5 of 255. File = R
    differently (View > CMYK Colours offers both; see Colour models).
 4. 'proc' chunks (EASTEG02, disc 9 Clipart/AFRICA/Eastereg) hold the real shapes; decoder descends into them and frames
    by the union of item bounds. Untested how many files use proc.
-   Framing (2026-12-03): a drawing is framed by the box in its BeginPage (-9) record unless the drawing's own extent
-   (shapes drawn with half their outline width, plus invisible shapes and text boxes, which Corel counted too;
-   without the outlines G1's thick letter was cropped) differs from it by more than 5% of its
-   size on any side; then by that extent. Over all files the two differ in 1,031; Corel's previews match the extent
-   in 784 (traffic signs on a page wider than the sign: 227 of 1,308 flagged by previewCheckAll before, 3 after) and
-   the stored box in 228. Nothing in the records tells these apart (same layouts, same -9 fields), so some previews
-   were presumably made from an earlier state of the drawing. Cost: the Symbols Purple/Orange sets (each symbol
-   off-centre on its page) are now centred and fitted where Corel's previews keep the page.
+   Framing (2026-12-03, decided with the user): every drawing is framed by what it shows, so it fills its frame
+   with no margin and nothing cropped (clipart is placed in other documents): fills and outlines, each outline's
+   box grown by half its width, and for mitred, square-ended and calligraphic outlines at the edge the exact
+   stroked outline (`CcxDecoder.shown`; THERM_CD's mitred corner reached 7% past the half-width box; 0 of 152,729
+   files cropped now). Rounded out to whole units so the full and thumbnail decoders agree (all files match).
+   The BeginPage (-9) box is used only for a drawing that shows nothing. It was considered as the frame for
+   templates (greeting cards, calendar pages, character sets, where the page might matter), but in all of those
+   sets it equals the artwork's own box (shown/page area 1.00), except 37 alphabet letters whose page is a whole
+   sheet; so there is no exception. Earlier rules (page box unless 5% off; invisible shapes and text boxes counted,
+   as Corel's previews do) matched the previews better in places but left margins and could crop.
    Spurs: filled shapes without an outline lose zero-width spurs reaching far outside them (out and back along one
    line, `withoutSpurs`): on 39 alphabet letters (A3, X3, K1...) each blend step ran one to the page corner, which
    Corel's previews show as a streak and which stretched the box, leaving the letter in a corner. Inner spurs are
-   left alone, and so are rings of only two points (a line out and back with nothing else): dropping those too fixed
-   six more letters (K2, Q1...) but framed 144 files worse against their previews, Corel counting such lines (Z1535,
-   WATRM113). 300-file sample: no visible change elsewhere; 12 files' exports lose the invisible spur points.
+   left alone. A ring of only two points (a line out and back with nothing else, K2's blend steps) covers nothing
+   and is dropped too. 300-file sample: no visible change elsewhere; 12 files' exports lose the invisible spur points.
    Flat fills: a filled shape with no outline whose points all lie on one horizontal or vertical line covers
    nothing, but Windows (so CorelDRAW and its previews) drew such a polygon as a one-pixel line; GOLF1's sky is
    hundreds of them, a blend CorelDRAW showed as a gradient. The decoder now draws them as hairlines (pen width 0) in

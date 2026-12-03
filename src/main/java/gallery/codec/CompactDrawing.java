@@ -362,10 +362,13 @@ public final class CompactDrawing implements Drawing {
             n++;
         }
 
-        private Rectangle2D itemBounds(int i) {
-            if (fill[i] instanceof VectorDrawing.Picture p) return p.bounds();
-            if (fill[i] instanceof VectorDrawing.Clip c) return c.path().getBounds2D();
-            if (fill[i] instanceof VectorDrawing vd) return vd.items().get(0).path().getBounds2D();
+        private Rectangle2D itemBounds(int i) { return itemShape(i).getBounds2D(); }
+
+        /** Shape {@code i}'s outline (a reused path for ordinary shapes). */
+        private java.awt.Shape itemShape(int i) {
+            if (fill[i] instanceof VectorDrawing.Picture p) return p.outline();
+            if (fill[i] instanceof VectorDrawing.Clip c) return c.path();
+            if (fill[i] instanceof VectorDrawing vd) return vd.items().get(0).path();
             tmp.reset();
             int p = xyStart[i];
             for (int s = segStart[i]; s < segStart[i + 1]; s++) {
@@ -377,16 +380,12 @@ public final class CompactDrawing implements Drawing {
                 }
                 p += points(seg[s]) * 2;
             }
-            return tmp.getBounds2D();
+            return tmp;
         }
 
         @Override public Rectangle2D contentBounds() {
-            Rectangle2D u = null;
-            for (int i = 0; i < n; i++) {
-                Rectangle2D b = CcxDecoder.withPen(itemBounds(i), pen[i]);
-                u = u == null ? b : u.createUnion(b);
-            }
-            return u;
+            // a shape kept whole carries its own pen
+            return CcxDecoder.shown(n, this::itemShape, i -> fill[i] instanceof VectorDrawing vd ? vd.items().get(0).pen() : pen[i]);
         }
 
         private Color color(int rgb) {

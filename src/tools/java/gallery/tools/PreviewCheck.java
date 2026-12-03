@@ -29,7 +29,9 @@ import java.util.List;
  * this class: a file or folder, matched as part of "disc:path", and why); line art (the "line art" or "black and
  * white" style keyword: Corel's previews drop thin lines, colouring pages keep only their outline) is set aside too,
  * and so are sparse drawings (under a quarter of the pixels inked) whose preview has under 70% of our ink: thin
- * coloured lines the preview dropped.  Missing shapes on our side would give the preview more ink, not less.  Both are marked in the output and left off the sheet, so new
+ * coloured lines the preview dropped.  Missing shapes on our side would give the preview more ink, not less.  Also
+ * previews drawn as navy silhouettes (over a tenth of the pixels navy where ours are light): a known fault of
+ * Corel's previews.  Both are marked in the output and left off the sheet, so new
  * problems come first.  Writes every file's scores, unexplained and worst shape first, to
  * {@code ~/.corelgallery/preview-check.tsv} and a contact sheet of the worst unexplained (Corel's preview left, ours
  * right) to {@code preview-check.png} beside it.  Runs on every processor; always exits 0 (a list to look through, not a test).
@@ -119,7 +121,23 @@ public final class PreviewCheck {
         // a sparse drawing whose preview has clearly less ink: thin lines the preview dropped (were we missing shapes,
         // the preview would have more)
         if (known == null && onlyO < 0.25 * SIZE * SIZE && onlyP < 0.7 * onlyO) known = "thin lines the preview dropped";
+        if (known == null && navyOverLight(preview, ours) > 0.1) known = "navy-silhouette preview";
         return new Score(it, inked == 0 ? 0 : unmatched / (double) inked, colour / p.length, known);
+    }
+
+    /**
+     * The share of pixels where the preview is Corel's navy (the dark blue broken previews draw whole shapes in) and
+     * our render is light: a shape the preview drew as a silhouette.
+     */
+    private static double navyOverLight(BufferedImage preview, BufferedImage ours) {
+        int n = 0;
+        for (int y = 0; y < SIZE; y++)
+            for (int x = 0; x < SIZE; x++) {
+                int p = preview.getRGB(x, y), o = ours.getRGB(x, y);
+                boolean navy = (p >> 16 & 255) < 40 && (p >> 8 & 255) < 40 && (p & 255) >= 40 && (p & 255) < 150;
+                if (navy && ((o >> 16 & 255) + (o >> 8 & 255) + (o & 255)) > 3 * 128) n++;
+            }
+        return n / (double) (SIZE * SIZE);
     }
 
     /** Pixels not near white (any channel more than {@value #INK} below 255). */
