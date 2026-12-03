@@ -389,7 +389,8 @@ public final class CcxDecoder {
      * with the object, whose outline is also drawn behind the fill.  Arrowheads ('rota', u16 start and end arrow per
      * entry) refer to arrows ('rarw': u16 n, n x (s16 x, s16 y), n node types, u16 pullback).
      */
-    private static VectorDrawing.Pen[] pens(byte[] t, Map<String, Chunk> tab, int[] cols, Map<VectorDrawing.Pen, Arrow[]> arrowsOut) throws IOException {
+    private static VectorDrawing.Pen[] pens(byte[] t, Map<String, Chunk> tab, int[] cols, Map<VectorDrawing.Pen, Arrow[]> arrowsOut,
+                                            Map<Integer, Integer> widthFixes) throws IOException {
         Chunk rotl = tab.get("rotl");
         if (rotl == null || rotl.len() < 2) return new VectorDrawing.Pen[0];
         // line styles
@@ -416,7 +417,7 @@ public final class CcxDecoder {
             int q = rpen.dataOff() + 2, end = rpen.dataOff() + rpen.len();
             for (int i = 0, n = u16(t, rpen.dataOff()); i < n; i++) {
                 if (q + 10 > end) throw new IOException("Truncated pen table");
-                double[] pn = {u16(t, q), u16(t, q + 2), s16(t, q + 4), 1, 0, 0, 1, 0};
+                double[] pn = {widthFixes.getOrDefault(u16(t, q), u16(t, q)), u16(t, q + 2), s16(t, q + 4), 1, 0, 0, 1, 0};
                 if (u16(t, q + 8) > 1) {
                     if (q + 58 > end) throw new IOException("Truncated pen table");
                     pn[3] = dbl(t, q + 10); pn[4] = dbl(t, q + 18); pn[5] = dbl(t, q + 26); pn[6] = dbl(t, q + 34);
@@ -500,6 +501,38 @@ public final class CcxDecoder {
         return idx1 >= 1 && idx1 <= cols.length ? cols[idx1 - 1] : 0;
     }
 
+    // ------------------------------------------------------------------ corrections
+
+    /** corrections.tsv's rows ({length, crc32, correction}), by file length. */
+    private static final Map<Integer, List<String[]>> CORRECTIONS = new HashMap<>();
+    static {
+        for (String[] r : gallery.Tsv.rows(CcxDecoder.class, "corrections.tsv"))
+            if (r.length >= 3) CORRECTIONS.computeIfAbsent(Integer.parseInt(r[0].trim()), k -> new ArrayList<>()).add(r);
+    }
+
+    /** The corrections listed for this file (the first {@code len} bytes of {@code d}) of {@code kind}, e.g. "pen-width". */
+    private static List<String> corrections(byte[] d, int len, String kind) {
+        List<String[]> rows = CORRECTIONS.get(len);
+        if (rows == null) return List.of();
+        java.util.zip.CRC32 crc = new java.util.zip.CRC32();
+        crc.update(d, 0, len);
+        String hex = String.format("%08x", crc.getValue());
+        List<String> out = new ArrayList<>();
+        for (String[] r : rows)
+            if (r[1].trim().equalsIgnoreCase(hex) && r[2].startsWith(kind + " ")) out.add(r[2].substring(kind.length() + 1).trim());
+        return out;
+    }
+
+    /** Pen widths to replace in this file: stored width -> corrected width. */
+    private static Map<Integer, Integer> penWidthFixes(byte[] d, int len) {
+        Map<Integer, Integer> m = new HashMap<>();
+        for (String c : corrections(d, len, "pen-width")) {
+            String[] kv = c.split("=");
+            m.put(Integer.parseInt(kv[0].trim()), Integer.parseInt(kv[1].trim()));
+        }
+        return m;
+    }
+
     // ------------------------------------------------------------------ decode
 
     public static VectorDrawing decode(byte[] d) throws IOException { return decode(d, null); }
@@ -536,7 +569,7 @@ public final class CcxDecoder {
         int[] cols = colours(page, tab.get("rclr"));
         // one Pen per outline, made once per file rather than once per shape
         Map<VectorDrawing.Pen, Arrow[]> arrows = new IdentityHashMap<>();
-        VectorDrawing.Pen[] outlinePens = pens(page, tab, cols, arrows);
+        VectorDrawing.Pen[] outlinePens = pens(page, tab, cols, arrows, penWidthFixes(d, len));
 
         Rectangle2D[] pageBox = new Rectangle2D[2];   // [1] set when a proc chunk was expanded
         Ctx ctx = new Ctx(page, psz, plen, jumpBase(top), cols, outlinePens);
@@ -545,8 +578,10 @@ public final class CcxDecoder {
         records(ctx, 8, psz, sink, pageBox, 0);
         ctx.flushText();
         Rectangle2D box = pageBox[0];
-        if (box == null || box.getWidth() <= 0 || box.getHeight() <= 0 || pageBox[1] != null) {
-            Rectangle2D u = sink.contentBounds();
+        Rectangle2D drawn = sink.contentBounds();
+        if (drawn != null && ctx.unseen != null) drawn = drawn.createUnion(ctx.unseen);
+        if (box == null || box.getWidth() <= 0 || box.getHeight() <= 0 || pageBox[1] != null || drawn != null && !near(box, drawn)) {
+            Rectangle2D u = drawn;
             if (u != null) box = u;
             else if (box == null || box.getWidth() <= 0 || box.getHeight() <= 0)
                 throw new IOException("Drawing is empty");
@@ -638,6 +673,13 @@ public final class CcxDecoder {
 
         /** Above 0 while a vector tile's or PowerClip's own art is read: bitmaps in it are part of that art. */
         int tileArt;
+        /** The extent of what is part of the drawing but not drawn: invisible shapes, text boxes (y down), or null. */
+        Rectangle2D unseen;
+
+        void unseen(int x, int y) {
+            if (unseen == null) unseen = new Rectangle2D.Double(x, -y, 0, 0);
+            else unseen.add(x, -y);
+        }
         /** Where the drawing's text goes, or null; its characters as drawn, {x, y, em size (CMX units), char}. */
         StringBuilder text;
         final List<double[]> chars = new ArrayList<>();
@@ -1107,7 +1149,11 @@ public final class CcxDecoder {
         VectorDrawing.Pen pen = at.pen();
         VectorDrawing contents = at.contents();
         q = at.next();
-        if (fill.kind() == VectorDrawing.Fill.Kind.NONE && pen == null && contents == null) return;   // invisible (page frames etc.)
+        if (fill.kind() == VectorDrawing.Fill.Kind.NONE && pen == null && contents == null) {   // invisible (page frames etc.)
+            if (q + 2 <= end)   // still part of the drawing's extent, as Corel framed it
+                for (int i = 0, n = u16(d, q); i < n && q + 6 + 4 * i <= end; i++) c.unseen(s16(d, q + 2 + 4 * i), s16(d, q + 4 + 4 * i));
+            return;
+        }
         if (q + 2 > end) return;
         int n = u16(d, q);
         q += 2;
@@ -1121,7 +1167,9 @@ public final class CcxDecoder {
         }
         if (contents == null) {
             Arrow[] ar = pen == null ? null : c.arrows.get(pen);
-            if (ar == null) emitPath(d, px, tp, n, fill, pen, sink);
+            byte[] clean = pen == null ? withoutSpurs(d, px, tp, n) : null;
+            if (clean != null) emitPath(clean, 0, clean.length / 5 * 4, clean.length / 5, fill, null, sink);
+            else if (ar == null) emitPath(d, px, tp, n, fill, pen, sink);
             else withArrows(d, px, tp, n, fill, pen, ar, sink);
             return;
         }
@@ -1146,6 +1194,8 @@ public final class CcxDecoder {
         Attrs at = attributes(c, q, end, depth);
         if (at == null || at.next() + 2 > end) return null;
         AffineTransform t = matrix(c.page, at.next(), end);
+        int box = at.next() + (u16(c.page, at.next()) <= 1 ? 2 : 50);   // the text's box, which Corel framed too
+        if (box + 8 <= end) { c.unseen(s16(c.page, box), s16(c.page, box + 2)); c.unseen(s16(c.page, box + 4), s16(c.page, box + 6)); }
         if (t == null || at.fill().kind() == VectorDrawing.Fill.Kind.NONE && at.pen() == null) return null;
         return new TextState(at.fill(), at.pen(), t);
     }
@@ -1353,6 +1403,93 @@ public final class CcxDecoder {
         }
         if (fillPart.getCurrentPoint() != null) sink.shape(fillPart, VectorDrawing.Fill.solid(pen.rgb()), null);
         if (linePart.getCurrentPoint() != null) sink.shape(linePart, VectorDrawing.Fill.NONE, line);
+    }
+
+    /**
+     * A filled shape's points without the zero-width spurs that stick out of it, or null if it has none.  A spur runs
+     * out to a point and straight back along the same line (A, V, A): it covers nothing, but one that sticks out
+     * stretches the drawing's bounds (spurs inside the shape are left alone: they change nothing).  The blend
+     * steps of 39 alphabet letters (A3, X3, Y3, K1...) each have one running to the page's corner, which shrank the
+     * letter into a corner of its thumbnail; Corel's previews show them as a streak (Windows fills a zero-width
+     * polygon as a one-pixel line).  Only closed subpaths of straight lines are cleaned, and only for shapes without
+     * an outline, where a spur draws nothing.  Returns points (s16 x, y) then node types, as the record stores them.
+     */
+    private static byte[] withoutSpurs(byte[] d, int px, int tp, int n) {
+        List<int[]> out = new ArrayList<>();   // {x, y, type}
+        boolean changed = false;
+        for (int i = 0; i < n; ) {
+            int j = i + 1;   // the subpath: a move, then nodes up to the next move
+            while (j < n && (d[tp + j] & 0xC0) != 0) j++;
+            boolean lines = (d[tp + i] & 0xC0) == 0 && j - i >= 3 && (d[tp + j - 1] & 8) != 0;
+            for (int k = i + 1; k < j && lines; k++) lines = (d[tp + k] & 0xC0) == 0x40;
+            List<int[]> pts = new ArrayList<>();
+            for (int k = i; k < j; k++) pts.add(new int[]{s16(d, px + 4 * k), s16(d, px + 4 * k + 2), d[tp + k] & 0xff});
+            if (lines) {
+                List<int[]> ring = new ArrayList<>();
+                for (int[] p : pts) if (ring.isEmpty() || !same(ring.get(ring.size() - 1), p)) ring.add(p);
+                while (ring.size() > 1 && same(ring.get(0), ring.get(ring.size() - 1))) ring.remove(ring.size() - 1);
+                boolean spur = false;
+                for (boolean found = true; found && ring.size() >= 3; ) {   // drop A, V, A down to A, cyclically
+                    found = false;
+                    for (int k = 0; k < ring.size() && ring.size() >= 3; k++) {
+                        int m = ring.size();
+                        if (same(ring.get((k + m - 1) % m), ring.get((k + 1) % m)) && sticksOut(ring, k)) {
+                            int v = k, back = (k + 1) % m;
+                            ring.remove(Math.max(v, back));
+                            ring.remove(Math.min(v, back));
+                            found = spur = true;
+                        }
+                    }
+                }
+                if (spur) {
+                    changed = true;
+                    pts = new ArrayList<>();
+                    if (ring.size() >= 3)
+                        for (int k = 0; k < ring.size(); k++)
+                            pts.add(new int[]{ring.get(k)[0], ring.get(k)[1], k == 0 ? 0 : k == ring.size() - 1 ? 0x48 : 0x40});
+                    if (!pts.isEmpty()) pts.add(new int[]{pts.get(0)[0], pts.get(0)[1], 0x48});   // back to the start, closed
+                    if (!pts.isEmpty()) pts.get(pts.size() - 2)[2] = 0x40;
+                }
+            }
+            out.addAll(pts);
+            i = j;
+        }
+        if (!changed) return null;
+        byte[] b = new byte[5 * out.size()];
+        for (int k = 0; k < out.size(); k++) {
+            int[] p = out.get(k);
+            b[4 * k] = (byte) p[0]; b[4 * k + 1] = (byte) (p[0] >> 8);
+            b[4 * k + 2] = (byte) p[1]; b[4 * k + 3] = (byte) (p[1] >> 8);
+            b[4 * out.size() + k] = (byte) p[2];
+        }
+        return b;
+    }
+
+    /**
+     * Whether the stored page box and the drawing's own extent agree to 5% of the box's size on every side.  Where they
+     * do not, Corel framed its previews by the drawing (traffic signs on a page wider than the sign; alphabet letters
+     * whose spurs stretched the stored box): over all files, 784 previews match the drawing's extent better, 228 the
+     * stored box.
+     */
+    private static boolean near(Rectangle2D box, Rectangle2D drawn) {
+        double tol = 0.05 * Math.max(box.getWidth(), box.getHeight());
+        return Math.abs(box.getMinX() - drawn.getMinX()) < tol && Math.abs(box.getMaxX() - drawn.getMaxX()) < tol
+                && Math.abs(box.getMinY() - drawn.getMinY()) < tol && Math.abs(box.getMaxY() - drawn.getMaxY()) < tol;
+    }
+
+    private static boolean same(int[] a, int[] b) { return a[0] == b[0] && a[1] == b[1]; }
+
+    /**
+     * Whether point {@code k} lies far outside the box of the ring's other points (further than the box is big): a
+     * spur that stretches the bounds, not one a unit or two past the shape's edge.
+     */
+    private static boolean sticksOut(List<int[]> ring, int k) {
+        int x0 = Integer.MAX_VALUE, y0 = Integer.MAX_VALUE, x1 = Integer.MIN_VALUE, y1 = Integer.MIN_VALUE;
+        for (int i = 0; i < ring.size(); i++)
+            if (i != k) { int[] p = ring.get(i); x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); y0 = Math.min(y0, p[1]); y1 = Math.max(y1, p[1]); }
+        int[] v = ring.get(k);
+        int size = Math.max(x1 - x0, y1 - y0);
+        return v[0] < x0 - size || v[0] > x1 + size || v[1] < y0 - size || v[1] > y1 + size;
     }
 
     /** Sends a PolyCurve's points (n points at {@code px}, node types at {@code tp}) to the sink as one shape. */

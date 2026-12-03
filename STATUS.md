@@ -5,7 +5,7 @@ Last updated 2026-11-17. Development notes: design decisions, measurements and k
 ## What it is / how to work on it
 - Java 17+/Swing app (one dependency, ONNX Runtime, for visual keywords), sources in `src/main/java/gallery/`
   (packages below). Lookup tables are TSV resources next to the class that loads them, read with `gallery.Tsv`
-  (tab-separated, `#` comments): `catalog/folder-names.tsv`, `catalog/keyword-singulars.tsv` (irregular plurals for the
+  (tab-separated, `#` comments): `codec/corrections.tsv` (fixes for files with mistakes), `catalog/folder-names.tsv`, `catalog/keyword-singulars.tsv` (irregular plurals for the
   keyword tree), `codec/pantone.tsv`, `codec/cmyk-coreldraw.tsv`, `codec/kernel32-args.tsv` (the x86 emulator's stubs). Gradle 9.5.1 wrapper, configuration cache on
   (`gradle.properties`). Build: `./gradlew build` -> `build/libs/CorelGallery.jar`; run
   `java -jar build/libs/CorelGallery.jar` or `./gradlew run`. No unit tests (`test` is NO-SOURCE).
@@ -78,7 +78,7 @@ Last updated 2026-11-17. Development notes: design decisions, measurements and k
 - Corel's own keyword DB (Gallery/Programs/SEARCH.LST + SEARCH.IDX on disc 1): 133,257 files, 21,775 keywords.
 - Own CCX decoder, exports SVG / PDF / EPS / AI / WMF / PNG / original file. .WI photos decode via the Java x86 interpreter.
 - GUI layout: top bar = search field, type filter, **"Only in selected category"** checkbox (off = search everything),
-  Search in. Menus: Catalog (Add Discs…, Rebuild Indexes…, Disc Report…, Pause/Resume Visual Keywords), View (Hide
+  Search in. Menus: Catalog (Add Discs…, Rebuild Indexes…, Disc Report…, Pause/Resume Visual Keywords, Reset Visual Keywords…), View (Hide
   Duplicates (N), CMYK Colours). Left column: category tree (leaf nodes use the folder icon too)
   with preview, details and export panel under it. Middle: thumbnail grid. Bottom: status line, duplicate progress bar,
   thumbnail-size slider (64–256).
@@ -257,6 +257,23 @@ BIRD669, CORALRFF, OWL_MOON, romn0017): mean abs diff 1.3–3.5 of 255. File = R
    differently (View > CMYK Colours offers both; see Colour models).
 4. 'proc' chunks (EASTEG02, disc 9 Clipart/AFRICA/Eastereg) hold the real shapes; decoder descends into them and frames
    by the union of item bounds. Untested how many files use proc.
+   Framing (2026-12-03): a drawing is framed by the box in its BeginPage (-9) record unless the drawing's own extent
+   (shapes drawn, plus invisible shapes and text boxes, which Corel counted too) differs from it by more than 5% of its
+   size on any side; then by that extent. Over all files the two differ in 1,031; Corel's previews match the extent
+   in 784 (traffic signs on a page wider than the sign: 227 of 1,308 flagged by previewCheckAll before, 3 after) and
+   the stored box in 228. Nothing in the records tells these apart (same layouts, same -9 fields), so some previews
+   were presumably made from an earlier state of the drawing. Cost: the Symbols Purple/Orange sets (each symbol
+   off-centre on its page) are now centred and fitted where Corel's previews keep the page.
+   Spurs: filled shapes without an outline lose zero-width spurs reaching far outside them (out and back along one
+   line, `withoutSpurs`): on 39 alphabet letters (A3, X3, K1...) each blend step ran one to the page corner, which
+   Corel's previews show as a streak and which stretched the box, leaving the letter in a corner. Inner spurs are
+   left alone. 300-file sample: no visible change elsewhere; 12 files' exports lose the invisible spur points.
+   Corrections for files with mistakes in them: `src/main/resources/gallery/codec/corrections.tsv` (length, CRC-32,
+   correction, file, why), applied as a file is decoded (matched by bytes; only files of a listed length are
+   checksummed). Kinds: `pen-width <stored>=<new>`. BORD10_: 15 outlines stored 233 wide (74 units drawn) around
+   30-70 unit shapes beside the file's 12-20, black blobs with mitred spikes in Corel's renders too; set to 12.
+   A general rule was tried and dropped: outlines wider than their shape and over 8x the file's median catch 607
+   files, and in the strongest (PEACOCK1, QUEENT, ASTER) they are deliberate (behind fills, dots).
 5. -111 JumpAbsolute (226 files, 366 jumps; fixed 2026-12-02): u32 file offset counted from the 'pack' chunk's own header
    (where the page block would start in an uncompressed CMX). 187 jumps skip an embedded bitmap's LIST chunk, which the
    decoder used to read as records, ending the drawing there: honouring them recovered 3,042 shapes in 52 files (e.g.
@@ -503,7 +520,8 @@ them (saved in Preferences).  Scores: Corel 6/4, name 3, text 3, colour/style/vi
   every 2,000 pictures to visual.ser, so a stopped scan resumes.  visual.ser keeps the render fingerprints its
   keywords were made from; at start, pictures whose render has changed since lose their visual keywords and the next
   scan redoes just those.  The scan starts by itself after the text/colour/style pass (downloading the model the first
-  time); Catalog > Pause Visual Keywords stops it until resumed (pref "visualPaused", kept across restarts).  Files written before fingerprints existed are kept as they are.  Checked by eye on the first 2,700: penguins,
+  time); Catalog > Pause Visual Keywords stops it until resumed (pref "visualPaused", kept across restarts).  Catalog >
+  Reset Visual Keywords… deletes visual.ser and rescans from nothing (stopping a running scan first).  Files written before fingerprints existed are kept as they are.  Checked by eye on the first 2,700: penguins,
   butterflies, clouds, flowers, frames and quilt patterns named correctly.
 
 ## Not done / ideas

@@ -129,6 +129,10 @@ public final class GalleryFrame extends JFrame {
         visualItem.setToolTipText("Finds what each picture shows with the CLIP model, as extra keywords (Search In: Visual); runs in the background");
         visualItem.setEnabled(false);
         catMenu.add(visualItem);
+        JMenuItem resetVisual = new JMenuItem("Reset Visual Keywords…");
+        resetVisual.setToolTipText("Forgets every visual keyword and starts the scan again from the beginning");
+        resetVisual.addActionListener(e -> resetVisualKeywords());
+        catMenu.add(resetVisual);
         bar.add(catMenu);
         JMenu viewMenu = new JMenu("View");
         JMenu cmykMenu = new JMenu("CMYK Colours");
@@ -381,6 +385,24 @@ public final class GalleryFrame extends JFrame {
         visualItem.setEnabled(false);
     }
 
+    /** Set while a running scan stops so that it can be reset. */
+    private boolean resetWhenStopped;
+
+    /** Catalog > Reset Visual Keywords: after confirming, forgets them all and scans again (stopping a running scan first). */
+    private void resetVisualKeywords() {
+        if (JOptionPane.showConfirmDialog(this, "Forget every visual keyword and look at every picture again?\n"
+                + "This takes a few hours in the background.", "Reset Visual Keywords", JOptionPane.OK_CANCEL_OPTION) != JOptionPane.OK_OPTION) return;
+        if (visualCancel != null) { resetWhenStopped = true; visualCancel.set(true); visualItem.setEnabled(false); return; }
+        restartVisualKeywords();
+    }
+
+    private void restartVisualKeywords() {
+        catalog.resetVisualKeywords();
+        if (searchField.getText().isBlank()) refreshKeywordsBranch();
+        PREFS.putBoolean("visualPaused", false);
+        startVisualKeywords();
+    }
+
     /** Catalog > Pause / Resume Visual Keywords: a pause lasts across restarts until resumed. */
     private void toggleVisualKeywords() {
         boolean pause = visualCancel != null;
@@ -399,6 +421,7 @@ public final class GalleryFrame extends JFrame {
         int[] cov = catalog.visualCoverage();
         if (cov[0] >= cov[1]) { visualDone(); return; }   // every picture done: nothing to load the model for
         visualItem.setText("Pause Visual Keywords");
+        visualItem.setEnabled(true);
         java.util.concurrent.atomic.AtomicBoolean cancel = new java.util.concurrent.atomic.AtomicBoolean();
         visualCancel = cancel;
         TaskBar bar = new TaskBar("Visual keywords…");
@@ -429,6 +452,7 @@ public final class GalleryFrame extends JFrame {
                     status.setText("Visual keywords failed: " + reason(e));
                 }
                 if (!searchField.getText().isBlank()) runSearch();
+                if (resetWhenStopped) { resetWhenStopped = false; restartVisualKeywords(); }
             }
         }.execute();
     }

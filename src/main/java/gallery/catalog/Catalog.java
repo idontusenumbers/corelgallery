@@ -674,6 +674,14 @@ public final class Catalog {
         }
     }
 
+    /** Forgets every visual keyword, in memory and on disk, so the next scan starts again from nothing. */
+    public synchronized void resetVisualKeywords() {
+        Map<KeywordSource, Map<ClipartItem, String[]>> m = new EnumMap<>(pictureWords);
+        m.remove(KeywordSource.VISUAL);
+        pictureWords = m;
+        try { Files.deleteIfExists(home.resolve("visual.ser")); } catch (IOException ignored) { }
+    }
+
     /** Where the CLIP model is kept (downloaded on request, never bundled). */
     public Path visualModelDir() { return home.resolve("clip"); }
 

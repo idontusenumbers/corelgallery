@@ -1,0 +1,5 @@
+# Corrections for files with mistakes in them, applied as they are decoded. A file is matched by its length and the
+# CRC-32 of its bytes (the decoder sees bytes, not names); the file column is for people.
+# length<TAB>crc32 (hex)<TAB>correction<TAB>file<TAB>why
+# Corrections:  pen-width <raw>=<raw>  a pen ('rpen') width, as stored, replaced (before its matrix scales it)
+17390	1a19eb8a	pen-width 233=12	GALLERY1M09:Clipart/AFRICA/Borders/BORD10_.CCX	15 outlines 233 wide (74 units drawn) around 30-70 unit shapes, beside the file's 12-20; mitred into spikes in Corel's own renders. 12 is the file's plain pen width.
