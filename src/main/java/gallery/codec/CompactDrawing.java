@@ -11,6 +11,7 @@ import java.awt.geom.Point2D;
 import java.awt.geom.Rectangle2D;
 import java.util.ArrayDeque;
 import java.util.Arrays;
+import java.util.List;
 import java.util.HashMap;
 import java.util.function.IntFunction;
 import java.util.function.ToIntFunction;
@@ -86,6 +87,7 @@ public final class CompactDrawing implements Drawing {
             shape.item = i;
             if (paint[2 * i] instanceof VectorDrawing.Picture pic) { pic.draw(g); continue; }
             if (paint[2 * i] instanceof VectorDrawing.Clip clip) { clip.draw(g); continue; }
+            if (paint[2 * i] instanceof VectorDrawing text) { text.draw(g); continue; }   // text, at full precision
             Paint fill = (Paint) paint[2 * i];
             Color pen = (Color) paint[2 * i + 1];
             boolean under = pen != null && (index[2 * i + 1] & 1) != 0;
@@ -347,6 +349,15 @@ public final class CompactDrawing implements Drawing {
             n++;
         }
 
+        /** A full-precision shape (text): kept as a one-item VectorDrawing in the fill slot, drawn the same way. */
+        @Override public void shape(Path2D path, VectorDrawing.Fill f, VectorDrawing.Pen p) {
+            begin(VectorDrawing.Fill.NONE, null, 0);
+            segStart[n + 1] = nseg;
+            xyStart[n + 1] = nxy;
+            fill[n] = new VectorDrawing(path.getBounds2D(), List.of(new VectorDrawing.Item(path, f, p)));
+            n++;
+        }
+
         /** A PowerClip's contents: like a picture, a shape with no segments holding the clip in its fill slot. */
         @Override public void clip(VectorDrawing.Clip clip) {
             begin(VectorDrawing.Fill.NONE, null, 0);
@@ -374,6 +385,7 @@ public final class CompactDrawing implements Drawing {
             if (fill[i] instanceof VectorDrawing.Picture p) return new Path2D.Double(p.toModel().createTransformedShape(
                     new Rectangle2D.Double(0, 0, p.image().getWidth(), p.image().getHeight()))).getBounds2D();
             if (fill[i] instanceof VectorDrawing.Clip c) return c.path().getBounds2D();
+            if (fill[i] instanceof VectorDrawing vd) return vd.items().get(0).path().getBounds2D();
             tmp.reset();
             int p = xyStart[i];
             for (int s = segStart[i]; s < segStart[i + 1]; s++) {

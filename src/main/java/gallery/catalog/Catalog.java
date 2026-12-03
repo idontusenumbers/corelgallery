@@ -486,6 +486,23 @@ public final class Catalog {
         return null;
     }
 
+    /** Every file on the sources whose path ends with {@code suffix} (case-insensitive), as {source id, path}. */
+    public List<String[]> listFiles(String suffix) {
+        List<String[]> out = new ArrayList<>();
+        for (String id : sourceIds()) {
+            try {
+                for (Source.Entry e : sourceFor(id).list())
+                    if (e.path().toLowerCase(Locale.ROOT).endsWith(suffix)) out.add(new String[]{id, e.path()});
+            } catch (IOException e) {
+                // disc moved or unmounted: skip it
+            }
+        }
+        return out;
+    }
+
+    /** One file from a source, by the id and path {@link #listFiles} gave. */
+    public byte[] readFile(String sourceId, String path) throws IOException { return sourceFor(sourceId).read(path); }
+
     private Source sourceFor(String sourceId) throws IOException {
         synchronized (this) {
             Source s = open.get(sourceId);

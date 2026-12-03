@@ -110,6 +110,8 @@ public final class CcxDecoder {
         void image(VectorDrawing.Picture picture);
         /** A PowerClip's contents, clipped to its container's outline. */
         void clip(VectorDrawing.Clip clip);
+        /** A shape given as a path in drawing coordinates (y down): text, whose outlines need more than whole units. */
+        void shape(Path2D path, VectorDrawing.Fill fill, VectorDrawing.Pen pen);
         /** Union of the shapes' bounds (y down), or null if there are none. */
         Rectangle2D contentBounds();
     }
@@ -133,6 +135,7 @@ public final class CcxDecoder {
         @Override public void end() { items.add(new VectorDrawing.Item(path, fill, pen)); }
         @Override public void image(VectorDrawing.Picture picture) { items.add(VectorDrawing.Item.of(picture)); }
         @Override public void clip(VectorDrawing.Clip clip) { items.add(VectorDrawing.Item.of(clip)); }
+        @Override public void shape(Path2D path, VectorDrawing.Fill fill, VectorDrawing.Pen pen) { items.add(new VectorDrawing.Item(path, fill, pen)); }
         @Override public Rectangle2D contentBounds() {
             Rectangle2D u = null;
             for (VectorDrawing.Item it : items) {
@@ -322,6 +325,46 @@ public final class CcxDecoder {
         return page == null ? 0 : page.dataOff() - 8L;
     }
 
+    // ------------------------------------------------------------------ text
+
+    /** Finds a font by the name CorelDRAW stored ('rfnt') and its style; returns null when it has none. */
+    public interface Fonts {
+        java.awt.Font find(String name, boolean bold, boolean italic);
+    }
+
+    private static volatile Fonts fonts = CcxDecoder::systemFont;
+
+    /** Where text finds its fonts (the app sets a lookup that reads the fonts on the user's discs, then the system's). */
+    public static void setFonts(Fonts f) { fonts = f == null ? CcxDecoder::systemFont : f; }
+
+    /** A font installed on this computer with that family name, else Java's serif, monospaced or sans-serif. */
+    public static java.awt.Font systemFont(String name, boolean bold, boolean italic) {
+        int style = (bold ? java.awt.Font.BOLD : 0) | (italic ? java.awt.Font.ITALIC : 0);
+        if (SystemFonts.FAMILIES.contains(name.toLowerCase(Locale.ROOT))) return new java.awt.Font(name, style, 1);
+        String n = name.toLowerCase(Locale.ROOT);
+        String logical = n.contains("courier") || n.contains("mono") ? java.awt.Font.MONOSPACED
+                : n.contains("times") || n.contains("roman") || n.contains("serif") && !n.contains("sans") || n.contains("goudy")
+                  || n.contains("bookman") || n.contains("garamond") || n.contains("souvenir") ? java.awt.Font.SERIF : java.awt.Font.SANS_SERIF;
+        return new java.awt.Font(logical, style, 1);
+    }
+
+    private static final class SystemFonts {
+        static final Set<String> FAMILIES = new HashSet<>();
+        static {
+            try {
+                for (String f : java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().getAvailableFontFamilyNames(Locale.ROOT))
+                    FAMILIES.add(f.toLowerCase(Locale.ROOT));
+            } catch (Throwable ignored) { }
+        }
+    }
+
+    /** An 'rfnt' entry: u16 name length, the name (NUL-terminated), u16, u16 style, 10 bytes PANOSE. */
+    private record FontRef(String name, int style) {
+        /** Style codes come in regular/italic pairs by weight: 0x10/0x20, 0x40/0x80 (book), 0x100/0x200, 0x400/0x800 (bold). */
+        boolean italic() { return (style & 0xAAA) != 0; }
+        boolean bold() { return (style & 0xC00) != 0; }
+    }
+
     /**
      * What the record walk needs: the page block, its colour and outline tables, and the index tables ('ixtl' bitmaps,
      * 'ixpc' procedures, 'ixef' embedded files) through which pattern and texture fills find their tiles.  Offsets in the
@@ -336,6 +379,20 @@ public final class CcxDecoder {
         long[] bitmaps = {}, procs = {}, files = {};
         /** Tiles' places in the page block: the procs (and bitmaps inside procs) that pattern fills use, not drawn in place. */
         final List<Integer> claimed = new ArrayList<>();
+        /** The font table ('rfnt'), 1-based in SetCharStyle; fonts found for it, by index. */
+        final List<FontRef> fontRefs = new ArrayList<>();
+        final Map<Integer, java.awt.Font> fontCache = new HashMap<>();
+
+        java.awt.Font font(int index) {
+            return fontCache.computeIfAbsent(index, i -> {
+                if (i < 1 || i > fontRefs.size()) return systemFont("", false, false);
+                FontRef f = fontRefs.get(i - 1);
+                java.awt.Font found = null;
+                try { found = fonts.find(f.name(), f.bold(), f.italic()); } catch (RuntimeException ignored) { }
+                return found != null ? found : systemFont(f.name(), f.bold(), f.italic());
+            });
+        }
+
         /** Above 0 while a vector tile's or PowerClip's own art is read: bitmaps in it are part of that art. */
         int tileArt;
 
@@ -348,6 +405,16 @@ public final class CcxDecoder {
             this.pens = pens;
             for (Chunk c : chunks(page, psz + (psz & 1), plen)) {
                 int o = c.dataOff();
+                if (c.tag().equals("rfnt")) {
+                    for (int q = o, e = o + c.len(); q + 2 < e; ) {
+                        int n = u16(page, q);
+                        if (n <= 0 || q + 2 + n + 14 > e) break;
+                        fontRefs.add(new FontRef(new String(page, q + 2, Math.max(0, n - 1), java.nio.charset.StandardCharsets.ISO_8859_1).trim(),
+                                u16(page, q + 2 + n + 2)));
+                        q += 2 + n + 14;
+                    }
+                    continue;
+                }
                 if (!c.tag().equals("LIST") || c.len() < 4 || page[o] != 'i' || page[o + 1] != 'n' || page[o + 2] != 'd' || page[o + 3] != 'x') continue;
                 for (Chunk t : chunks(page, o + 4, o + c.len())) {
                     int b = t.dataOff(), n = t.len() >= 2 ? u16(page, b) : 0;
@@ -435,6 +502,7 @@ public final class CcxDecoder {
     /** Walks a record stream; nested 'proc' chunks (drawing procedures/groups) are expanded in place. */
     private static void records(Ctx c, int p, int psz, Sink sink, Rectangle2D[] pageBox, int depth) {
         byte[] page = c.page;
+        TextState text = null;   // inside a text group (BeginTextGroup .. EndTextGroup)
         while (p + 4 <= psz) {
             if (page[p] == 'p' && page[p + 1] == 'r' && page[p + 2] == 'o' && page[p + 3] == 'c' && p + 8 <= psz) {
                 long len = u32(page, p + 4);
@@ -461,6 +529,14 @@ public final class CcxDecoder {
                 if (pageBox[0] == null) pageBox[0] = box(x1, -y1, x2, -y2);
             } else if (code == -67) {
                 polyCurve(c, p + hdr, end, sink, depth);
+            } else if (code == -72) {
+                text = textGroup(c, p + hdr, end, depth);
+            } else if (code == -73) {
+                text = null;
+            } else if (code == -85 && text != null) {
+                text.style(page, p + hdr, end);
+            } else if (code == -65 && text != null) {
+                text.draw(c, page, p + hdr, end, sink);
             } else if (code == -69 && (depth == 0 || c.tileArt > 0)) {
                 // inside a 'proc' an image is a texture tile for a fill (all 10 such on the discs: water, wood, paper,
                 // pebbles), not a picture: drawn as one it covers the drawing
@@ -624,28 +700,35 @@ public final class CcxDecoder {
     }
 
     /** Sends one PolyCurve record to the sink, unless it is invisible or malformed. */
-    private static void polyCurve(Ctx c, int q, int end, Sink sink, int depth) {
+    /** A record's rendering attributes: its fill, outline, PowerClip contents (or null), and where its data continues. */
+    private record Attrs(VectorDrawing.Fill fill, VectorDrawing.Pen pen, VectorDrawing contents, int next) {}
+
+    /**
+     * Reads rendering attributes at {@code q} (as libcdr's readRenderingAttributes): u8 mask (1 fill, 2 outline, 4 lens,
+     * 8 canvas, 16 container), then each part present.  Null when the object cannot be drawn and must be skipped.
+     */
+    private static Attrs attributes(Ctx c, int q, int end, int depth) {
         byte[] d = c.page;
         int[] cols = c.cols;
         VectorDrawing.Pen[] outlinePens = c.pens;
-        if (q >= end) return;
+        if (q >= end) return null;
         int mask = d[q++] & 0xff;
-        if ((mask & 0xE8) != 0) return;             // canvas: not drawn (lens 0x04 and container 0x10 are below)
+        if ((mask & 0xE8) != 0) return null;             // canvas: not drawn (lens 0x04 and container 0x10 are below)
         VectorDrawing.Fill fill = VectorDrawing.Fill.NONE;
         VectorDrawing.Pen pen = null;
         if ((mask & 1) != 0) {
-            if (q + 2 > end) return;
+            if (q + 2 > end) return null;
             int ft = u16(d, q);
             q += 2;
             switch (ft) {
                 case 0 -> { }
                 case 1 -> {
-                    if (q + 4 > end) return;
+                    if (q + 4 > end) return null;
                     fill = VectorDrawing.Fill.solid(colour(cols, u16(d, q)));
                     q += 4;
                 }
                 case 2 -> {
-                    if (q + 20 > end) return;
+                    if (q + 20 > end) return null;
                     int type = u16(d, q) & 0xFF;
                     double pad = Math.min(45, u16(d, q + 4)) / 100.0;
                     double angle = s16(d, q + 6) / 10.0;
@@ -653,7 +736,7 @@ public final class CcxDecoder {
                     q += 18;
                     int ns = u16(d, q);
                     q += 2;
-                    if (q + 4 * ns > end) return;
+                    if (q + 4 * ns > end) return null;
                     List<VectorDrawing.Stop> stops = new ArrayList<>();
                     for (int i = 0; i < ns; i++)
                         stops.add(new VectorDrawing.Stop(u16(d, q + 4 * i + 2), colour(cols, u16(d, q + 4 * i))));
@@ -673,9 +756,9 @@ public final class CcxDecoder {
                             : new VectorDrawing.Fill(k, stops.get(0).rgb(), angle, stops, pad, centreX, centreY);
                 }
                 case 6 -> {   // PostScript fill: u32, u16 n, n x u16, a named PostScript procedure; not drawn (outline only)
-                    if (q + 6 > end) return;
+                    if (q + 6 > end) return null;
                     q += 6 + 2 * u16(d, q + 4);
-                    if (q + 2 > end) return;
+                    if (q + 2 > end) return null;
                     q += 2 + u16(d, q);
                 }
                 case 7, 8, 9, 10, 11 -> {
@@ -684,37 +767,37 @@ public final class CcxDecoder {
                     // 7/8: u16 foreground and background colours, u16 screen; 9-11: a box (4 s16, the tile's region of
                     // a vector tile); 11 also: u8, u32 resolution, u16 maximum edge, 3 strings (u16 length), u16 n,
                     // n x 8 bytes (the texture's library, name and parameters)
-                    if (q + 14 > end) return;
+                    if (q + 14 > end) return null;
                     int id = u16(d, q), tw = u16(d, q + 2), th = u16(d, q + 4);
                     double ox = u16(d, q + 6) / 100.0, oy = u16(d, q + 8) / 100.0;
                     q += 14;
                     int fg = 0, bg = 0xFFFFFF;
                     Rectangle2D src = null;
                     if (ft <= 8) {
-                        if (q + 6 > end) return;
+                        if (q + 6 > end) return null;
                         fg = colour(cols, u16(d, q));
                         bg = colour(cols, u16(d, q + 2));
                         q += 6;
                     } else {
-                        if (q + 8 > end) return;
+                        if (q + 8 > end) return null;
                         src = box(s16(d, q), -s16(d, q + 2), s16(d, q + 4), -s16(d, q + 6));
                         q += 8;
                         if (ft == 11) {
                             q += 7;
-                            for (int i = 0; i < 3; i++) { if (q + 2 > end) return; q += 2 + u16(d, q); }
-                            if (q + 2 > end) return;
+                            for (int i = 0; i < 3; i++) { if (q + 2 > end) return null; q += 2 + u16(d, q); }
+                            if (q + 2 > end) return null;
                             q += 2 + 8 * u16(d, q);
                         }
                     }
-                    if (q > end) return;
+                    if (q > end) return null;
                     VectorDrawing.Tile tile = c.tile(ft, id, tw, th, ox, oy, fg, bg, src, depth);
                     fill = tile == null ? VectorDrawing.Fill.NONE : VectorDrawing.Fill.pattern(tile);
                 }
-                default -> { return; }                       // unknown fill type: skip the shape
+                default -> { return null; }                       // unknown fill type: skip the shape
             }
         }
         if ((mask & 2) != 0) {
-            if (q + 2 > end) return;
+            if (q + 2 > end) return null;
             int oi = u16(d, q);
             q += 2;
             if (oi >= 1 && oi <= outlinePens.length) pen = outlinePens[oi - 1];
@@ -723,10 +806,10 @@ public final class CcxDecoder {
             // lens (libcdr's readLens): u8 type; 1 glass: u8 tint method, u16 rate (0.1 %), u16 colour, u16 range
             // procedure; 2 magnify, 3 fisheye: u16, u16; 4 wireframe: u8, u16, u8, u16, u16.  Only glass occurs on the
             // discs (58 shapes, colour = the shape's own solid fill): the fill drawn partly transparent.
-            if (q >= end) return;
+            if (q >= end) return null;
             int type = d[q] & 0xff;
             int len = switch (type) { case 1 -> 8; case 2, 3 -> 5; case 4 -> 9; default -> -1; };
-            if (len < 0 || q + len > end) return;
+            if (len < 0 || q + len > end) return null;
             if (type == 1 && fill.kind() != VectorDrawing.Fill.Kind.NONE) {
                 double rate = Math.min(1000, u16(d, q + 2)) / 1000.0;
                 // the rate is the opacity, as libcdr reads it: Okyou's rate 1000 is drawn fully opaque in Corel's preview
@@ -737,10 +820,23 @@ public final class CcxDecoder {
         VectorDrawing contents = null;
         if ((mask & 0x10) != 0) {
             // PowerClip container: u16 procedure ('ixpc'), u8 (always 1); the procedure is the 'proc' after this record
-            if (q + 3 > end) return;
+            if (q + 3 > end) return null;
             contents = c.container(u16(d, q), depth);
             q += 3;
         }
+        return new Attrs(fill, pen, contents, q);
+    }
+
+    private static void polyCurve(Ctx c, int q, int end, Sink sink, int depth) {
+        byte[] d = c.page;
+        int[] cols = c.cols;
+        VectorDrawing.Pen[] outlinePens = c.pens;
+        Attrs at = attributes(c, q, end, depth);
+        if (at == null) return;
+        VectorDrawing.Fill fill = at.fill();
+        VectorDrawing.Pen pen = at.pen();
+        VectorDrawing contents = at.contents();
+        q = at.next();
         if (fill.kind() == VectorDrawing.Fill.Kind.NONE && pen == null && contents == null) return;   // invisible (page frames etc.)
         if (q + 2 > end) return;
         int n = u16(d, q);
@@ -759,6 +855,104 @@ public final class CcxDecoder {
         emitPath(d, px, tp, n, VectorDrawing.Fill.NONE, null, outline);
         sink.clip(new VectorDrawing.Clip(outline.items.get(0).path(), contents));
         if (pen != null && !behind) emitPath(d, px, tp, n, VectorDrawing.Fill.NONE, pen, sink);
+    }
+
+    /**
+     * The drawable text of a text object (libcdr does not read text).  BeginTextGroup (-72): rendering attributes, a
+     * matrix (u16 type; if > 1, six LE doubles), a box.  SetCharStyle (-85): u8 flags; if flags & 1, 6 bytes; if
+     * flags & 2, 2 bytes (the run's offset in the text); then u16 font (1-based in 'rfnt'), u16 size (text units), s32
+     * character angle (0.1 degree), u8.  DrawChars (-65): u16 n, n UTF-16 characters, n x (s16 x, s16 y) origins in
+     * text units (y up).  The same text is also stored as a text stream (-20..-21, -98..-102) for editing: ignored.
+     */
+    private static TextState textGroup(Ctx c, int q, int end, int depth) {
+        Attrs at = attributes(c, q, end, depth);
+        if (at == null || at.next() + 2 > end) return null;
+        int m = at.next();
+        AffineTransform t = new AffineTransform();
+        if (u16(c.page, m) > 1) {
+            if (m + 50 > end) return null;
+            t = new AffineTransform(dbl(c.page, m + 2), dbl(c.page, m + 10), dbl(c.page, m + 18), dbl(c.page, m + 26), dbl(c.page, m + 34), dbl(c.page, m + 42));
+        }
+        if (at.fill().kind() == VectorDrawing.Fill.Kind.NONE && at.pen() == null) return null;
+        return new TextState(at.fill(), at.pen(), t);
+    }
+
+    private static final class TextState {
+        final VectorDrawing.Fill fill;
+        final VectorDrawing.Pen pen;
+        final AffineTransform toCmx;   // text units -> CMX units (y up)
+        int font = 1, size;
+        double angle;
+
+        TextState(VectorDrawing.Fill fill, VectorDrawing.Pen pen, AffineTransform toCmx) {
+            this.fill = fill;
+            this.pen = pen;
+            this.toCmx = toCmx;
+        }
+
+        void style(byte[] d, int q, int end) {
+            if (q >= end) return;
+            int flags = d[q] & 0xff, b = q + 1 + ((flags & 1) != 0 ? 6 : 0) + ((flags & 2) != 0 ? 2 : 0);
+            if (b + 8 > end) return;
+            font = u16(d, b);
+            size = u16(d, b + 2);
+            angle = (int) u32(d, b + 4) / 10.0;
+        }
+
+        /** The characters as glyph outlines, one shape for the run. */
+        void draw(Ctx c, byte[] d, int q, int end, Sink sink) {
+            if (q + 2 > end || size <= 0) return;
+            int n = u16(d, q);
+            if (q + 2 + 6L * n > end) return;
+            java.awt.Font f = c.font(font).deriveFont((float) size);
+            java.awt.font.FontRenderContext frc = new java.awt.font.FontRenderContext(null, true, true);
+            Path2D.Double all = new Path2D.Double(Path2D.WIND_NON_ZERO);
+            for (int i = 0; i < n; i++) {
+                char ch = windows1252((char) u16(d, q + 2 + 2 * i));
+                if (Character.isWhitespace(ch) || ch == 0) continue;
+                int o = q + 2 + 2 * n + 4 * i;
+                java.awt.Shape glyph = f.createGlyphVector(frc, new char[]{ch}).getOutline();
+                AffineTransform g = new AffineTransform(1, 0, 0, -1, 0, 0);   // CMX (y up) -> drawing (y down)
+                g.concatenate(toCmx);
+                g.translate(s16(d, o), s16(d, o + 2));
+                if (angle != 0) g.rotate(Math.toRadians(angle));
+                g.scale(1, -1);                                               // glyphs are y down, text units y up
+                all.append(g.createTransformedShape(glyph), false);
+            }
+            // glyph contours may overlap: the path is non-zero, and the writers fill it so
+            if (all.getCurrentPoint() != null) sink.shape(cubic(all, Path2D.WIND_NON_ZERO), fill, pen);
+        }
+    }
+
+    /**
+     * Characters are 8-bit codes in Windows-1252 widened to 16 bits (accented letters are right as Unicode, but 0x80-0x9F
+     * are Windows' quotes, dashes and so on: 0x91/0x92 quotes appear ~300 times).  A few Mac-made files use Mac Roman
+     * codes (FTHR_DAY's 0xD5 for an apostrophe): left alone, as 0xD5 is also a real Õ elsewhere.
+     */
+    private static char windows1252(char c) {
+        if (c < 0x80 || c > 0x9F) return c;
+        String s = new String(new byte[]{(byte) c}, java.nio.charset.Charset.forName("windows-1252"));
+        return s.length() == 1 && s.charAt(0) != '\uFFFD' ? s.charAt(0) : c;
+    }
+
+    /** A shape's outline as a path of lines and cubic curves only (quadratic segments raised to cubics). */
+    private static Path2D cubic(java.awt.Shape s, int windingRule) {
+        Path2D.Double p = new Path2D.Double(windingRule);
+        double[] c = new double[6];
+        double x = 0, y = 0;
+        for (java.awt.geom.PathIterator it = s.getPathIterator(null); !it.isDone(); it.next()) {
+            switch (it.currentSegment(c)) {
+                case java.awt.geom.PathIterator.SEG_MOVETO -> { p.moveTo(c[0], c[1]); x = c[0]; y = c[1]; }
+                case java.awt.geom.PathIterator.SEG_LINETO -> { p.lineTo(c[0], c[1]); x = c[0]; y = c[1]; }
+                case java.awt.geom.PathIterator.SEG_QUADTO -> {
+                    p.curveTo(x + 2 * (c[0] - x) / 3, y + 2 * (c[1] - y) / 3, c[2] + 2 * (c[0] - c[2]) / 3, c[3] + 2 * (c[1] - c[3]) / 3, c[2], c[3]);
+                    x = c[2]; y = c[3];
+                }
+                case java.awt.geom.PathIterator.SEG_CUBICTO -> { p.curveTo(c[0], c[1], c[2], c[3], c[4], c[5]); x = c[4]; y = c[5]; }
+                default -> p.closePath();
+            }
+        }
+        return p;
     }
 
     /** Sends a PolyCurve's points (n points at {@code px}, node types at {@code tp}) to the sink as one shape. */

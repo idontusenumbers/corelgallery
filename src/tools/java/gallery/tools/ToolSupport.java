@@ -26,6 +26,7 @@ final class ToolSupport {
         Catalog cat = new Catalog();
         cat.load();
         if (cat.isEmpty()) throw new IllegalStateException("No discs in the catalog: add them in the app first");
+        gallery.codec.CcxDecoder.setFonts(new gallery.catalog.DiscFonts(cat));   // as the app does
         return cat;
     }
 

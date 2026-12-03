@@ -17,6 +17,13 @@ final class RawCmx {
     static int s16(byte[] d, int o) { return (short) u16(d, o); }
     static long u32(byte[] d, int o) { return u16(d, o) | (long) u16(d, o + 2) << 16; }
 
+    /** Bytes [from, to) as hex. */
+    static String hexTail(byte[] d, int from, int to) {
+        StringBuilder s = new StringBuilder();
+        for (int i = from; i < to && i < d.length; i++) s.append(String.format("%02x ", d[i] & 0xff));
+        return s.toString().trim();
+    }
+
     /** The unpacked block ('page' chunk, then resource tables rlst, rotl, rott, rpen, rclr, ...) of a CCX file. */
     static byte[] unpack(byte[] ccx) throws IOException {
         int p = 12;

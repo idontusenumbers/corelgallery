@@ -13,6 +13,7 @@ public final class Main {
             try { UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName()); } catch (Exception ignored) {}
             Catalog catalog = new Catalog();
             catalog.load();
+            gallery.codec.CcxDecoder.setFonts(new gallery.catalog.DiscFonts(catalog));   // text in clipart uses the discs' fonts
             GalleryFrame frame = new GalleryFrame(catalog);
             frame.setVisible(true);
             frame.loadAppIcon();

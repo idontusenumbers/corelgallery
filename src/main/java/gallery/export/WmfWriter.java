@@ -121,7 +121,12 @@ final class WmfWriter {
 
     // ------------------------------------------------------------ drawing
 
+    private int fillMode = 1;   // ALTERNATE, as set at the start
+
     private void fill(Shape shape, int rgb) throws IOException {
+        // text is non-zero (glyph contours overlap); everything else, and every Area (already resolved), even-odd
+        int mode = shape instanceof Path2D p && p.getWindingRule() == Path2D.WIND_NON_ZERO ? 2 : 1;
+        if (mode != fillMode && !(clip != null)) { rec(0x0106, mode); fillMode = mode; }
         if (clip != null) {   // inside a PowerClip
             Area a = new Area(shape);
             a.intersect(clip);

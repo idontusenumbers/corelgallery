@@ -201,7 +201,7 @@ public final class Exporter {
                     if (f.isBanded()) {
                         // no conical gradient in SVG: wedges clipped to the shape
                         defs.append("<clipPath id=\"").append(id).append("\"><path d=\"").append(svgPath(it.path()))
-                                .append("\" clip-rule=\"evenodd\"/></clipPath>\n");
+                                .append("\" clip-rule=\"").append(nonZero(it.path()) ? "nonzero" : "evenodd").append("\"/></clipPath>\n");
                         StringBuilder g = new StringBuilder("<g clip-path=\"url(#").append(id).append(")\">\n");
                         for (Wedge w : bandShapes(f, pb))
                             g.append("<path d=\"").append(svgPath(w.path())).append("\" fill=\"").append(hex(w.rgb())).append("\"/>\n");
@@ -243,7 +243,7 @@ public final class Exporter {
                 continue;
             }
             body.append("<path d=\"").append(d).append("\" fill=\"").append(fillAttr).append('"');
-            if (f.kind() != VectorDrawing.Fill.Kind.NONE) body.append(" fill-rule=\"evenodd\"");
+            if (f.kind() != VectorDrawing.Fill.Kind.NONE && !nonZero(it.path())) body.append(" fill-rule=\"evenodd\"");
             body.append(strokeAttrs).append("/>\n");
         }
     }
@@ -327,6 +327,9 @@ public final class Exporter {
                 + "] /Function " + functionDict(st, false) + " /Extend [true true] >>";
     }
 
+    /** Text is filled non-zero (glyph contours may overlap); every other shape even-odd. */
+    private static boolean nonZero(Path2D p) { return p.getWindingRule() == Path2D.WIND_NON_ZERO; }
+
     private static boolean isGradient(VectorDrawing.Fill f) {
         return f.isGradient() && VectorDrawing.normalizedStops(f).size() >= 2;
     }
@@ -352,7 +355,7 @@ public final class Exporter {
             boolean behind = pen != null && pen.behind();
             if (behind) sb.append(stroke);
             if (it.fill().kind() != VectorDrawing.Fill.Kind.NONE)
-                sb.append(rgb01(flatColour(it.fill()))).append(ps ? " setrgbcolor\nnewpath\n" : " rg\n").append(path).append(ps ? "eofill\n" : "f*\n");
+                sb.append(rgb01(flatColour(it.fill()))).append(ps ? " setrgbcolor\nnewpath\n" : " rg\n").append(path).append(nonZero(it.path()) ? (ps ? "fill\n" : "f\n") : (ps ? "eofill\n" : "f*\n"));
             if (!behind) sb.append(stroke);
         }
         return sb.toString();
@@ -567,6 +570,7 @@ public final class Exporter {
                 continue;
             }
             String path = pdfPath(it.path(), false);
+            String fillOp = nonZero(it.path()) ? "f\n" : "f*\n", clipOp = nonZero(it.path()) ? "W n\n" : "W* n\n";
             VectorDrawing.Fill f = it.fill();
             VectorDrawing.Pen pen = it.pen();
             String strokeOps = pen == null ? "" : rgb01(pen.rgb()) + " RG " + num(Math.max(pen.width(), 0.01)) + " w\n" + path + "S\n";
@@ -575,21 +579,21 @@ public final class Exporter {
             if (f.kind() != VectorDrawing.Fill.Kind.NONE) {
                 if (f.kind() == VectorDrawing.Fill.Kind.PATTERN) {
                     patterns.add(new Object[]{f.tile(), f.tile().anchor(it.path().getBounds2D())});
-                    content.append("/Pattern cs /P").append(patterns.size()).append(" scn\n").append(path).append("f*\n");
+                    content.append("/Pattern cs /P").append(patterns.size()).append(" scn\n").append(path).append(fillOp);
                 } else if (isGradient(f) && f.isBanded()) {
-                    content.append("q\n").append(path).append("W* n\n");
+                    content.append("q\n").append(path).append(clipOp);
                     for (Wedge w : bandShapes(f, it.path().getBounds2D()))
                         content.append(rgb01(w.rgb())).append(" rg\n").append(pdfPath(w.path(), false)).append("f\n");
                     content.append("Q\n");
                 } else if (isGradient(f)) {
                     shadings.add(shadingDict(f, it.path().getBounds2D(), false));
-                    content.append("q\n").append(path).append("W* n\n/Sh").append(shadings.size()).append(" sh\nQ\n");
+                    content.append("q\n").append(path).append(clipOp).append("/Sh").append(shadings.size()).append(" sh\nQ\n");
                 } else if (f.kind() == VectorDrawing.Fill.Kind.SOLID && f.opacity() < 1) {
                     // a lens: the fill partly transparent, through a graphics state named after its alpha
                     String a = exact(Math.max(0, f.opacity()));
-                    content.append("q /A").append(a.replace('.', '_')).append(" gs ").append(rgb01(f.rgb())).append(" rg\n").append(path).append("f*\nQ\n");
+                    content.append("q /A").append(a.replace('.', '_')).append(" gs ").append(rgb01(f.rgb())).append(" rg\n").append(path).append(fillOp).append("Q\n");
                 } else {
-                    content.append(rgb01(flatColour(f))).append(" rg\n").append(path).append("f*\n");
+                    content.append(rgb01(flatColour(f))).append(" rg\n").append(path).append(fillOp);
                 }
             }
             if (!behind) content.append(strokeOps);
@@ -654,6 +658,7 @@ public final class Exporter {
                 continue;
             }
             String path = pdfPath(it.path(), true);
+            String fillOp = nonZero(it.path()) ? "fill\n" : "eofill\n", clipOp = nonZero(it.path()) ? "clip newpath\n" : "eoclip newpath\n";
             VectorDrawing.Fill f = it.fill();
             VectorDrawing.Pen pen = it.pen();
             String strokeOps = pen == null ? "" : rgb01(pen.rgb()) + " setrgbcolor " + num(Math.max(pen.width(), 0.01))
@@ -662,17 +667,17 @@ public final class Exporter {
             if (behind) sb.append(strokeOps);
             if (f.kind() != VectorDrawing.Fill.Kind.NONE) {
                 if (f.kind() == VectorDrawing.Fill.Kind.PATTERN) {
-                    epsPattern(sb, path, f.tile(), it.path().getBounds2D(), dataId);
+                    epsPattern(sb, path + clipOp.substring(0, clipOp.indexOf(' ')), f.tile(), it.path().getBounds2D(), dataId);
                 } else if (isGradient(f) && f.isBanded()) {
-                    sb.append("gsave newpath\n").append(path).append("eoclip newpath\n");
+                    sb.append("gsave newpath\n").append(path).append(clipOp);
                     for (Wedge w : bandShapes(f, it.path().getBounds2D()))
                         sb.append(rgb01(w.rgb())).append(" setrgbcolor\nnewpath\n").append(pdfPath(w.path(), true)).append("fill\n");
                     sb.append("grestore\n");
                 } else if (isGradient(f)) {
-                    sb.append("gsave newpath\n").append(path).append("eoclip newpath\n")
+                    sb.append("gsave newpath\n").append(path).append(clipOp)
                             .append(shadingDict(f, it.path().getBounds2D(), true)).append(" shfill\ngrestore\n");
                 } else {
-                    sb.append(rgb01(opaqueColour(f))).append(" setrgbcolor\nnewpath\n").append(path).append("eofill\n");
+                    sb.append(rgb01(opaqueColour(f))).append(" setrgbcolor\nnewpath\n").append(path).append(fillOp);
                 }
             }
             if (!behind) sb.append(strokeOps);
@@ -695,7 +700,7 @@ public final class Exporter {
         }
         // each copy is clipped to its own cell (tile art may reach beyond its region, as PDF and SVG patterns clip it)
         sb.append(proc).append(" {\n0 0 1 1 rectclip\n").append(body).append("} bind def\n");
-        sb.append("gsave newpath\n").append(path).append("eoclip newpath\n");
+        sb.append("gsave newpath\n").append(path).append(" newpath\n");   // path ends with its clip operator
         int x0 = (int) Math.floor((sb0.getMinX() - a.getX()) / a.getWidth()), x1 = (int) Math.ceil((sb0.getMaxX() - a.getX()) / a.getWidth());
         int y0 = (int) Math.floor((sb0.getMinY() - a.getY()) / a.getHeight()), y1 = (int) Math.ceil((sb0.getMaxY() - a.getY()) / a.getHeight());
         for (int j = y0; j < y1; j++)

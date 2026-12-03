@@ -135,7 +135,7 @@ exported; Approximated = drawn, but not as CorelDRAW does; Not done = missing fr
 | Embedded bitmap, 8-bit palette | Done | 2 | `GALLERY1M09:Clipart/Cards/Birthday/abstract.CCX`<br>`GALLERY1M09:Clipart/Cards/Congratu/home.CCX` |
 | Bitmap inside a 'proc' (a fill's tile) | Done: used by the fill, not drawn in place | 6 | `GALLERY1M10:Clipart/COMPUTER/Internet/netsurf.CCX`<br>`GALLERY1M10:Clipart/FAITH/nat_2.CCX`<br>`GALLERY1M10:Clipart/Fam_tree/Template/BOOKPLA3.CCX`<br>`GALLERY1M13:Clipart/TOOLS/Power/ORBITSND.CCX`<br>`GALLERY1M10:Clipart/COMPUTER/Internet/surferA.CCX` |
 | Texture / pattern fill (fill types 6, 7, 10, 11) | Done (PostScript fill, 1 shape: outline only) | 38 | `GALLERY1M10:Clipart/Fam_tree/Inanimat/Wp_Crsd6.CCX`<br>`GALLERY1M10:Clipart/Charts/PLTNCHRT.CCX`<br>`GALLERY1M11:Clipart/FISH/JUMPFISH.CCX`<br>`GALLERY1M09:Clipart/BUILDING/Residnl/VCTORIAN.CCX`<br>`GALLERY1M10:Clipart/BORDERS/Animals/TURTLE.CCX` |
-| Text (codes -20/-21, -65, -70..-73, -85, -98..-102) | Not done: skipped | 1,732 | `GALLERY1M11:Clipart/Maps/EUROPE/Spain9.CCX`<br>`GALLERY1M11:Clipart/Maps/Contnent/sa.CCX`<br>`GALLERY1M11:Clipart/FOOD/MENUS/takeout.CCX`<br>`GALLERY1M11:Clipart/Maps/CNTLAMER/BELIZBAS.CCX`<br>`GALLERY1M11:Clipart/Maps/ASIA/SPRATLY.CCX` |
+| Text (codes -20/-21, -65, -70..-73, -85, -98..-102) | Done (as outlines; disc and system fonts) | 1,732 | `GALLERY1M11:Clipart/Maps/EUROPE/Spain9.CCX`<br>`GALLERY1M11:Clipart/Maps/Contnent/sa.CCX`<br>`GALLERY1M11:Clipart/FOOD/MENUS/takeout.CCX`<br>`GALLERY1M11:Clipart/Maps/CNTLAMER/BELIZBAS.CCX`<br>`GALLERY1M11:Clipart/Maps/ASIA/SPRATLY.CCX` |
 | Embedded object (codes -22/-23) | Done (a pattern tile's art, drawn in the tile) | 13 | `GALLERY1M10:Clipart/Charts/PLTNCHRT.CCX`<br>`GALLERY1M11:Clipart/FISH/JUMPFISH.CCX`<br>`GALLERY1M09:Clipart/BUILDING/Residnl/VCTORIAN.CCX`<br>`GALLERY1M10:Clipart/BORDERS/Animals/TURTLE.CCX`<br>`GALLERY1M09:Clipart/Cards/Christma/CARD08.CCX` |
 | BeginProcedure / EndSection (codes -17/-18) | Ignored | 74 | `GALLERY1M09:Clipart/AFRICA/Tiles/BUCK01.CCX`<br>`GALLERY1M10:Clipart/Charts/PLTNCHRT.CCX`<br>`GALLERY1M11:Clipart/FISH/JUMPFISH.CCX`<br>`GALLERY1M10:Clipart/FAITH/CHOIR.CCX`<br>`GALLERY1M09:Clipart/AFRICA/Eastereg/EASTEG15.CCX` |
 | PowerClip container | Done (contents clipped) | 56 | `GALLERY1M09:Clipart/AFRICA/Tiles/BUCK01.CCX`<br>`GALLERY1M10:Clipart/FAITH/CHOIR.CCX`<br>`GALLERY1M09:Clipart/AFRICA/Eastereg/EASTEG15.CCX`<br>`GALLERY1M10:Clipart/Char_set/Cartoon/C.CCX`<br>`GALLERY1M09:Clipart/AFRICA/Dolls/ALIEN07.CCX` |
@@ -234,6 +234,34 @@ BIRD669, CORALRFF, OWL_MOON, romn0017): mean abs diff 1.3–3.5 of 255. File = R
    show complete.
 rotl entries (12 B): [running id, 1, colour idx, 1, pen idx, 1].
 
+## Text (added 2026-12-02)
+1,732 files (1.1%; maps, cards, menus), ~103,900 runs. Record names from libcdr's CMXDocumentStructure.h; libcdr reads
+none of them, so the layouts were worked out from the files (`TextSeq`, `TextCensus`, `StyleKinds` in the scratch work;
+`RecordDump` in the repo). Each text is stored twice: a text stream for editing (-20/-21 Begin/EndTextStream, -98
+TextFrame, -99/-100 Begin/EndParagraph, -101 CharInfo, -102 Characters: ignored) and a text object, which is drawn:
+- -70/-71 Begin/EndTextObject; -72 BeginTextGroup: rendering attributes (solid fill 102,877, fountain 2, outline only
+  262), matrix (u16 type; if > 1, six LE doubles: text units -> CMX units, y up), box; -73 EndTextGroup. Only -85 and
+  -65 occur inside; 102,726 groups have one run, a few hundred up to 56 (text fitted to a path).
+- -85 SetCharStyle: u8 flags; flags & 1: 6 bytes; flags & 2: u16 (the run's offset in the text); then u16 font (1-based
+  in 'rfnt'), u16 size (text units, = em size), s32 character angle (0.1 degree; text on a path: e.g. COLPHN53), u8.
+  Size 0 occurs (DAY00003's "00" placeholders): not drawn, as in Corel's preview.
+- -65 DrawChars: u16 n, n characters (Windows-1252 codes widened to 16 bits: 0x80-0x9F mapped; a few Mac-made files
+  use Mac Roman, e.g. FTHR_DAY's 0xD5 = an apostrophe, left as Õ), n x (s16 x, s16 y) origins (text units, y up; lines
+  of a paragraph differ in y). Length exactly 2 + 6n in all 103,888.
+- 'rfnt' (resource chunk after the page): entries of u16 name length, name (NUL-terminated), u16, u16 style, 10 bytes
+  PANOSE. Style: 0x10 regular, 0x20 italic, 0x400 bold, 0x800 bold italic (all checked against PANOSE), 0x40/0x80 for
+  the Bitstream fonts (no PANOSE; read as book weight, regular/italic). 22 font names: 15 Bitstream/Corel fonts, all on
+  the discs (1,114 TrueType font names there), and 7 Windows fonts (Times New Roman 1,692 entries, Arial 571, Courier
+  New, Arial Narrow, Wingdings, Bookman Old Style, News Gothic MT) left to the system.
+Drawing: each character's glyph outline (Java2D, from `CcxDecoder.Fonts`: `gallery.catalog.DiscFonts`, else the system
+font of that name, else serif/sans-serif/monospaced by name) at its origin, turned by the angle, mapped by the group's
+matrix; one non-zero shape per run (glyph contours overlap; every writer fills non-zero shapes non-zero), quadratic
+curves raised to cubics, through `Sink.shape` (full precision: glyphs need more than whole CMX units; CompactDrawing
+keeps the shape as a one-item VectorDrawing). Against Corel's previews (300 text files): 17.33 -> 15.48, 279 better,
+2 slightly worse (FTHR_DAY: the Mac-Roman apostrophe; 1mbuoyrs: preview noise). Decoding Spain9 (a map) takes 4 ms.
+Exports carry the text as outlines (not editable as text; no fonts needed); 5 files rendered by Inkscape and
+Ghostscript match the app. DiscFonts' index (fonts.ser, ~90 KB) takes ~3 s to build once.
+
 ## Lenses (added 2026-12-02)
 58 PolyCurves in 30 files (attribute 0x04, mostly car windows and flag maps). libcdr's readLens: u8 type (1 glass, 2
 magnify, 3 fisheye, 4 wireframe); glass: u8 tint method, u16 rate (0.1 %), u16 colour, u16 range procedure. All 58 are
@@ -322,10 +350,7 @@ Python/unicorn oracle on 9 samples; ~0.4–0.6 s per photo. Output RGB top-down,
 odd widths untested). A pure algorithm port stays optional.
 
 ## Not done / ideas
-- Text in CCX, ~1.1% of files (mostly maps and cards). Codes, named from libcdr's CMXDocumentStructure.h: -20/-21 Begin/
-  EndTextStream, -65 DrawChars, -70/-71 Begin/EndTextObject, -72/-73 Begin/EndTextGroup, -85 SetCharStyle, -98 TextFrame,
-  -99/-100 Begin/EndParagraph, -101 CharInfo, -102 Characters. libcdr parses none of them (its readCommands handles only
-  9, 11, 13, 66-69, 111) and reads no font table ('rott' is line styles, 2 bytes each). Clipping would be 88-90
+- Text: done (see the Text section). Clipping would be 88-90
   (AddClippingRegion, RemoveLastClippingRegion, ClearClipping): none in all 152,822 files. Also ignored, harmlessly: -17
   BeginProcedure / -18 EndSection (proc markers); -22/-23 Begin/EndEmbedded (13 files) only ever wrap the art inside a
   full-colour pattern's tile proc (payload always 01 00 00 00 00 00 00 00; 303 shapes, 18 groups, 1 bitmap), which is
