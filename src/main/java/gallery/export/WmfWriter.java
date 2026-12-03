@@ -63,6 +63,7 @@ final class WmfWriter {
         rec(0x0106, 1);            // SETPOLYFILLMODE ALTERNATE (even-odd)
 
         for (VectorDrawing.Item it : v.items()) {
+            if (it.picture() != null) { picture(it.picture(), t); continue; }
             Path2D path = (Path2D) t.createTransformedShape(it.path());
             VectorDrawing.Fill f = it.fill();
             VectorDrawing.Pen pen = it.pen();
@@ -273,6 +274,69 @@ final class WmfWriter {
     }
 
     private static int clamp(double v) { return (int) Math.max(-32768, Math.min(32767, Math.round(v))); }
+
+    /**
+     * A picture as STRETCHDIB: a 1-bit picture as a 1-bit DIB with its two colours, any other as 24-bit.  WMF places
+     * bitmaps in an upright rectangle (from the picture's corners) and has no transparency (transparent pixels, which no
+     * picture on the discs has, become white).
+     */
+    private void picture(VectorDrawing.Picture p, AffineTransform t) {
+        java.awt.image.BufferedImage img = p.image();
+        int w = img.getWidth(), h = img.getHeight();
+        AffineTransform m = new AffineTransform(t);
+        m.concatenate(p.toModel());
+        Point2D a = m.transform(new Point2D.Double(0, 0), null), b = m.transform(new Point2D.Double(w, h), null);
+        int x0 = clamp(a.getX()), y0 = clamp(a.getY()), dw = clamp(b.getX()) - x0, dh = clamp(b.getY()) - y0;
+        if (dw == 0 || dh == 0) return;
+        boolean mono = img.getType() == java.awt.image.BufferedImage.TYPE_BYTE_BINARY
+                && img.getColorModel() instanceof java.awt.image.IndexColorModel icm && icm.getMapSize() == 2;
+        int bpp = mono ? 1 : 24, stride = ((w * bpp + 31) / 32) * 4;
+        ByteArrayOutputStream dib = new ByteArrayOutputStream(40 + 8 + stride * h);
+        int[] header = {40, w, h};
+        for (int v : header) le32(dib, v);
+        le16(dib, 1);
+        le16(dib, bpp);
+        le32(dib, 0);                      // BI_RGB
+        le32(dib, stride * h);
+        le32(dib, 0); le32(dib, 0);        // resolution
+        le32(dib, mono ? 2 : 0); le32(dib, 0);
+        if (mono) {
+            java.awt.image.IndexColorModel icm = (java.awt.image.IndexColorModel) img.getColorModel();
+            for (int i = 0; i < 2; i++) {
+                int c = (icm.getRGB(i) >>> 24) == 0 ? 0xFFFFFF : icm.getRGB(i);
+                dib.write(c & 0xff); dib.write((c >> 8) & 0xff); dib.write((c >> 16) & 0xff); dib.write(0);
+            }
+            byte[] bits = ((java.awt.image.DataBufferByte) img.getRaster().getDataBuffer()).getData();
+            int rowBytes = (w + 7) / 8;
+            byte[] row = new byte[stride];
+            for (int y = h - 1; y >= 0; y--) {     // DIB rows bottom first
+                System.arraycopy(bits, y * rowBytes, row, 0, rowBytes);
+                dib.write(row, 0, stride);
+            }
+        } else {
+            int[] px = new int[w];
+            byte[] row = new byte[stride];
+            for (int y = h - 1; y >= 0; y--) {
+                img.getRGB(0, y, w, 1, px, 0, w);
+                for (int x = 0; x < w; x++) {
+                    int c = (px[x] >>> 24) == 0 ? 0xFFFFFF : px[x];
+                    row[3 * x] = (byte) c; row[3 * x + 1] = (byte) (c >> 8); row[3 * x + 2] = (byte) (c >> 16);
+                }
+                dib.write(row, 0, stride);
+            }
+        }
+        byte[] bytes = dib.toByteArray();
+        int[] params = new int[11 + (bytes.length + 1) / 2];
+        int k = 0;
+        params[k++] = 0x0020; params[k++] = 0x00CC;   // SRCCOPY
+        params[k++] = 0;                              // DIB_RGB_COLORS
+        params[k++] = h; params[k++] = w; params[k++] = 0; params[k++] = 0;   // source height, width, y, x
+        params[k++] = dh & 0xFFFF; params[k++] = dw & 0xFFFF; params[k++] = y0 & 0xFFFF; params[k++] = x0 & 0xFFFF;
+        for (int i = 0; i < bytes.length; i += 2) params[k++] = (bytes[i] & 0xff) | (i + 1 < bytes.length ? (bytes[i + 1] & 0xff) << 8 : 0);
+        rec(0x0F43, params);                          // STRETCHDIB
+    }
+
+    private static void le32(ByteArrayOutputStream o, int v) { le16(o, v & 0xFFFF); le16(o, v >>> 16); }
 
     // ------------------------------------------------------------ GDI objects
 

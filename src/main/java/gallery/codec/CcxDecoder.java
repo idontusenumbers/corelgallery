@@ -3,6 +3,7 @@ package gallery.codec;
 import gallery.drawing.VectorDrawing;
 
 import java.awt.geom.Path2D;
+import java.awt.geom.AffineTransform;
 import java.awt.geom.Rectangle2D;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
@@ -105,6 +106,8 @@ public final class CcxDecoder {
         void curveTo(int x1, int y1, int x2, int y2, int x3, int y3);
         void closePath();
         void end();
+        /** An embedded bitmap, in drawing order with the shapes. */
+        void image(VectorDrawing.Picture picture);
         /** Union of the shapes' bounds (y down), or null if there are none. */
         Rectangle2D contentBounds();
     }
@@ -126,6 +129,7 @@ public final class CcxDecoder {
         @Override public void curveTo(int x1, int y1, int x2, int y2, int x3, int y3) { path.curveTo(x1, -y1, x2, -y2, x3, -y3); }
         @Override public void closePath() { path.closePath(); }
         @Override public void end() { items.add(new VectorDrawing.Item(path, fill, pen)); }
+        @Override public void image(VectorDrawing.Picture picture) { items.add(VectorDrawing.Item.of(picture)); }
         @Override public Rectangle2D contentBounds() {
             Rectangle2D u = null;
             for (VectorDrawing.Item it : items) {
@@ -342,6 +346,10 @@ public final class CcxDecoder {
                 if (pageBox[0] == null) pageBox[0] = box(x1, -y1, x2, -y2);
             } else if (code == -67) {
                 polyCurve(page, p + hdr, end, cols, outlinePens, sink);
+            } else if (code == -69 && depth == 0) {
+                // inside a 'proc' an image is a texture tile for a fill (all 10 such on the discs: water, wood, paper,
+                // pebbles), not a picture: drawn as one it covers the drawing
+                drawImage(page, p + hdr, end, p + size, psz, cols, outlinePens, sink);
             } else if (code == -111 && p + hdr + 4 <= end) {
                 // JumpAbsolute: skips data that is not records, here the LIST chunk of an embedded bitmap (read as
                 // records it ends the walk).  Jumps over a 'proc' are not taken: its shapes are the drawing, as
@@ -355,6 +363,136 @@ public final class CcxDecoder {
         }
     }
 
+
+    // ------------------------------------------------------------------ embedded bitmaps
+
+
+    /**
+     * -69 DrawImage: an embedded bitmap (as libcdr reads it).  Payload: rendering attributes (fill, outline: they colour
+     * 1-bit images), a box and a crop box (4 s16 each, CMX units, y up), a matrix (u16 type; if > 1, six little-endian
+     * doubles a, b, c, d, tx, ty: x' = a x + c y + tx, y' = b x + d y + ty), u16 image type, u16 image index.  The image
+     * itself is the LIST 'imag' chunk that follows the record (after a JumpAbsolute that skips it).
+     */
+    private static void drawImage(byte[] d, int q, int end, int after, int psz, int[] cols, VectorDrawing.Pen[] outlinePens, Sink sink) {
+        if (q >= end) return;
+        int mask = d[q++] & 0xff;
+        if ((mask & 0xFC) != 0) return;
+        int fill = -1, pen = -1;   // -1: none
+        if ((mask & 1) != 0) {
+            if (q + 2 > end) return;
+            int ft = u16(d, q);
+            q += 2;
+            if (ft == 1) { if (q + 4 > end) return; fill = colour(cols, u16(d, q)); q += 4; }
+            else if (ft == 2) { if (q + 20 > end) return; q += 20 + 4 * u16(d, q + 18); }
+            else if (ft != 0) return;
+        }
+        if ((mask & 2) != 0) {
+            if (q + 2 > end) return;
+            int oi = u16(d, q);
+            q += 2;
+            if (oi >= 1 && oi <= outlinePens.length) pen = outlinePens[oi - 1].rgb() & 0xFFFFFF;
+        }
+        if (q + 18 > end) return;
+        int x0 = s16(d, q), y0 = s16(d, q + 2), x1 = s16(d, q + 4), y1 = s16(d, q + 6);
+        q += 16;                                                  // box, then the crop box (unused, as in libcdr)
+        AffineTransform m = new AffineTransform();
+        if (u16(d, q) > 1) {
+            if (q + 50 > end) return;
+            m = new AffineTransform(dbl(d, q + 2), dbl(d, q + 10), dbl(d, q + 18), dbl(d, q + 26), dbl(d, q + 34), dbl(d, q + 42));
+        }
+        int p = after;                                            // the image: LIST 'imag', maybe after a jump
+        if (p + 4 <= psz && s16(d, p + 2) == -111) p += u16(d, p);
+        BufferedImage img;
+        try { img = riImage(d, p, psz, fill, pen); } catch (RuntimeException e) { return; }
+        if (img == null) return;
+        int w = img.getWidth(), h = img.getHeight();
+        // The box holds the image's size cut down to whole units, at 254 pixels a unit (true of all 131 coarse boxes
+        // on the discs); use the exact size whenever it agrees with the box.  Fine boxes are used as they are.
+        double bw = Math.abs(x1 - x0), bh = Math.abs(y1 - y0);
+        if (Math.floor(w / 254.0) == bw && Math.floor(h / 254.0) == bh) {
+            bw = w / 254.0;
+            bh = h / 254.0;
+        }
+        if (!(bw > 0) || !(bh > 0)) return;
+        // pixels -> box (y up, the first row at the top) -> matrix -> drawing (y down)
+        AffineTransform t = new AffineTransform(1, 0, 0, -1, 0, 0);
+        t.concatenate(m);
+        t.concatenate(new AffineTransform(bw / w, 0, 0, -bh / h, Math.min(x0, x1), Math.max(y0, y1)));
+        sink.image(new VectorDrawing.Picture(img, t));
+    }
+
+    /**
+     * The bitmap in a LIST 'imag' chunk at {@code p} (records 'info', 'data'), or null.  'data' holds Corel's RI image
+     * (as libcdr's readRImage reads it): u32 colour model, 4 bytes, u32 width, u32 height, 4 bytes, u32 bits per pixel,
+     * 4 bytes, u32 pixel bytes, 32 bytes, [a palette when under 24 bits and not grey or 1-bit: 2 bytes, u16 count, B G R
+     * each], then rows bottom-up.  1-bit images (model 6) take the object's colours as libcdr does: set bits the fill
+     * (transparent without one), clear bits the outline (black without one).
+     */
+    private static BufferedImage riImage(byte[] d, int p, int end, int fill, int pen) {
+        if (p + 12 > end || d[p] != 'L' || d[p + 1] != 'I' || d[p + 2] != 'S' || d[p + 3] != 'T'
+                || d[p + 8] != 'i' || d[p + 9] != 'm' || d[p + 10] != 'a' || d[p + 11] != 'g') return null;
+        int listEnd = (int) Math.min(end, p + 8 + u32(d, p + 4));
+        for (int c = p + 12; c + 8 <= listEnd; ) {
+            long len = u32(d, c + 4);
+            if (d[c] == 'd' && d[c + 1] == 'a' && d[c + 2] == 't' && d[c + 3] == 'a') {
+                int r = c + 8, rEnd = (int) Math.min(listEnd, r + len);
+                if (r + 2 <= rEnd && d[r] == 'B' && d[r + 1] == 'M') {
+                    try { return javax.imageio.ImageIO.read(new java.io.ByteArrayInputStream(d, r, rEnd - r)); } catch (IOException e) { return null; }
+                }
+                if (r + 2 > rEnd || d[r] != 'R' || d[r + 1] != 'I' || r + 14 + 64 > rEnd) return null;
+                int h = r + 14;
+                int model = (int) u32(d, h), w = (int) u32(d, h + 8), ht = (int) u32(d, h + 12), bpp = (int) u32(d, h + 20);
+                long size = u32(d, h + 28);
+                if (w <= 0 || ht <= 0 || w > 20000 || ht > 20000) return null;
+                int px = h + 64;
+                int[] pal = null;
+                if (bpp < 24 && model != 5 && model != 6) {
+                    int n = u16(d, px + 2);
+                    px += 4;
+                    if (px + 3L * n > rEnd) return null;
+                    pal = new int[n];
+                    for (int i = 0; i < n; i++) pal[i] = (d[px + 3 * i + 2] & 0xff) << 16 | (d[px + 3 * i + 1] & 0xff) << 8 | (d[px + 3 * i] & 0xff);
+                    px += 3 * n;
+                }
+                if (size <= 0 || px + size > rEnd) return null;
+                int stride = (int) (size / ht);
+                BufferedImage img;
+                if (model == 6 || bpp == 1) {
+                    int[] two = {pen < 0 ? 0xFF000000 : 0xFF000000 | pen, fill < 0 ? 0 : 0xFF000000 | fill};
+                    java.awt.image.IndexColorModel cm = new java.awt.image.IndexColorModel(1, 2, two, 0, true, -1, java.awt.image.DataBuffer.TYPE_BYTE);
+                    img = new BufferedImage(w, ht, BufferedImage.TYPE_BYTE_BINARY, cm);
+                    byte[] dst = ((java.awt.image.DataBufferByte) img.getRaster().getDataBuffer()).getData();
+                    int rowBytes = (w + 7) / 8;
+                    for (int y = 0; y < ht; y++)
+                        System.arraycopy(d, px + (ht - 1 - y) * stride, dst, y * rowBytes, Math.min(rowBytes, stride));
+                    return img;
+                }
+                img = new BufferedImage(w, ht, BufferedImage.TYPE_INT_RGB);
+                int[] row = new int[w];
+                for (int y = 0; y < ht; y++) {
+                    int s = px + (ht - 1 - y) * stride;
+                    for (int x = 0; x < w; x++) {
+                        int v;
+                        if (bpp >= 24) {
+                            int o = s + x * (bpp / 8);
+                            v = (d[o + 2] & 0xff) << 16 | (d[o + 1] & 0xff) << 8 | (d[o] & 0xff);
+                        } else if (pal != null) {
+                            int i = d[s + x] & 0xff;
+                            v = pal.length == 0 ? 0 : pal[Math.min(i, pal.length - 1)];
+                        } else {
+                            int g = d[s + x] & 0xff;                  // grey
+                            v = g << 16 | g << 8 | g;
+                        }
+                        row[x] = v;
+                    }
+                    img.setRGB(0, y, w, 1, row, 0, w);
+                }
+                return img;
+            }
+            c += 8 + (int) len + (int) (len & 1);
+        }
+        return null;
+    }
 
     private static Rectangle2D box(double xa, double ya, double xb, double yb) {
         return new Rectangle2D.Double(Math.min(xa, xb), Math.min(ya, yb), Math.abs(xb - xa), Math.abs(yb - ya));

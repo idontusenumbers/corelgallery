@@ -19,7 +19,7 @@ Pure Java 17+ / Swing, no dependencies.
 2. Type keywords. Corel's own keyword database (disc 1) is used, plus file and folder names: whole or the start of a name (`busin279`, `busin279.ccx`, `nasi13`, `housfurn`), and a term with a `/` matches anywhere in the path (`business/busin`). Terms are ANDed; `-word` excludes; `ext:ccx` filters by type.
 3. Select a thumbnail, pick SVG / PDF / EPS / Adobe Illustrator / WMF / PNG / original, **Export…**. You can also drag a thumbnail into Finder.
 
-Supported: .ccx/.cmx vectors (own decoder), BMP/PNG/JPG/TIFF, and Corel .WI photos. Not yet: text objects inside CCX, .cdr/.wmf/.emf.
+Supported: .ccx/.cmx vectors (own decoder, including bitmaps embedded in them), BMP/PNG/JPG/TIFF, and Corel .WI photos. Not yet: text objects inside CCX, .cdr/.wmf/.emf.
 
 **.WI photos.** The WI codec is proprietary; its only implementation is `Gallery/Programs/swi32.dll` on disc 1.
 `X86Vm` is a small pure-Java 32-bit x86 interpreter that runs that DLL's decoder, so no Windows or native code is needed.
@@ -48,13 +48,13 @@ Vector formats are available for vector clipart (CCX) only; photos and bitmaps c
 |---|---|---|---|---|---|
 | **SVG** | 1024 units on the longest side | Exact Béziers | Linear and radial: exact SVG gradients. Conical: wedges | Conical fills are not an editable gradient (SVG has no conical gradient) | Colours are exact sRGB hex values, so they look the same in every viewer. An outline drawn behind its fill is written as two paths, which every editor understands. Dragging a vector thumbnail out of the app exports SVG. |
 | **PDF** | 8 inches on the longest side | Exact Béziers | Linear and radial: exact PDF shadings. Conical: wedges | Colours are untagged RGB, so colour-managed viewers (e.g. macOS Preview) may show them slightly washed out | Transform written to 10 significant digits, colours to 4 decimals (every 8-bit level survives). Files are small and compressed. |
-| **EPS** | 8 inches on the longest side | Exact Béziers | Linear and radial: PostScript Level 3 shadings. Conical: wedges | Needs a PostScript Level 3 interpreter for gradients; output has not been checked in a viewer | Same drawing code and precision as PDF. |
+| **EPS** | 8 inches on the longest side | Exact Béziers | Linear and radial: PostScript Level 3 shadings. Conical: wedges | Needs a PostScript Level 3 interpreter for gradients | Same drawing code and precision as PDF. Checked with Ghostscript. |
 | **Adobe Illustrator** | 8 inches on the longest side | Exact Béziers | As PDF | Not tested in Illustrator itself | An `.ai` file has been a PDF since Illustrator 9, so this is the PDF export with an `.ai` name. Illustrator, Affinity and Inkscape open it. |
 | **WMF (lossy)** | 8 inches on the longest side | Flattened to straight segments (within ¼ unit on a 30,000-unit grid) | Flat colour bands, one per 8-bit colour step | No curves or gradients to edit: a gradient becomes dozens to hundreds of shapes. Files are larger (gradient-heavy drawings up to about 2 MB). Windows' own WMF renderer does not anti-alias | 16-bit Windows 3.x placeable metafile, for programs that read nothing newer (old Office, older Windows software). No visible difference at normal sizes. Bands overlap rather than abut, so no seams show in anti-aliasing viewers. |
 | **PNG** | Asks for the longest side in pixels (default 1024) | Rendered | Rendered | Raster: fixed resolution | Transparent background. Animated GIFs export their first frame. Copy (Cmd/Ctrl+C) puts the same image on the clipboard at the last size used. |
 | **Original file from disc** | As on the disc | — | — | `.ccx` needs software of the era (CorelDRAW 5–7 or libcdr-based tools); `.wi` photos can only be decoded with Corel's own codec, so the original is of little use elsewhere | Byte-for-byte copy. The only way to keep a GIF's animation. |
 
-**Limits shared by every format** (they come from the CCX decoder, so no export can recover them): text objects inside CCX files are not decoded yet (about 1% of the clipart, mostly maps and cards). Gradient geometry follows CorelDRAW's rules as LibreOffice's libcdr implements them, checked against the previews Corel embedded in each file; conical fills rest on the thinnest evidence.
+**Limits shared by every format** (they come from the CCX decoder, so no export can recover them): text objects inside CCX files are not decoded yet (about 1% of the clipart, mostly maps and cards), and neither are texture and pattern fills (about 40 files). Bitmaps embedded in drawings (about 140 files) are exported losslessly in every format: as PNG data in SVG, compressed samples in PDF/AI, image data in EPS and a DIB in WMF (WMF can only place them upright, which is how all of them are). Gradient geometry follows CorelDRAW's rules as LibreOffice's libcdr implements them, checked against the previews Corel embedded in each file; conical fills rest on the thinnest evidence.
 
 ## Development tools
 

@@ -152,6 +152,17 @@ public final class Exporter {
         StringBuilder defs = new StringBuilder(), body = new StringBuilder();
         int gid = 0;
         for (VectorDrawing.Item it : v.items()) {
+            if (it.picture() != null) {
+                // the bitmap as lossless PNG data, placed by its transform
+                VectorDrawing.Picture pic = it.picture();
+                ByteArrayOutputStream png = new ByteArrayOutputStream();
+                try { ImageIO.write(pic.image(), "png", png); } catch (IOException e) { continue; }
+                String data = "data:image/png;base64," + java.util.Base64.getEncoder().encodeToString(png.toByteArray());
+                body.append("<image width=\"").append(pic.image().getWidth()).append("\" height=\"").append(pic.image().getHeight())
+                        .append("\" preserveAspectRatio=\"none\" transform=\"matrix(").append(matrix(pic.toModel()))
+                        .append(")\" href=\"").append(data).append("\" xlink:href=\"").append(data).append("\"/>\n");
+                continue;
+            }
             VectorDrawing.Fill f = it.fill();
             String fillAttr = "none", conical = null;
             if (f.kind() == VectorDrawing.Fill.Kind.SOLID) {
@@ -212,7 +223,7 @@ public final class Exporter {
             body.append(strokeAttrs).append("/>\n");
         }
         return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
-                + "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"" + num(b.getWidth() * s) + "\" height=\"" + num(b.getHeight() * s)
+                + "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"" + num(b.getWidth() * s) + "\" height=\"" + num(b.getHeight() * s)
                 + "\" viewBox=\"" + num(b.getX()) + " " + num(b.getY()) + " " + num(b.getWidth()) + " " + num(b.getHeight()) + "\">\n"
                 + (defs.length() > 0 ? "<defs>\n" + defs + "</defs>\n" : "")
                 + body + "</svg>\n";
@@ -278,6 +289,48 @@ public final class Exporter {
 
     private record Wedge(Path2D path, int rgb) {}
 
+    // ------------------------------------------------------------------ embedded pictures (all formats)
+
+    /** The six numbers of a transform as "a b c d e f", exactly. */
+    private static String matrix(java.awt.geom.AffineTransform t) {
+        return exact(t.getScaleX()) + " " + exact(t.getShearY()) + " " + exact(t.getShearX()) + " " + exact(t.getScaleY())
+                + " " + exact(t.getTranslateX()) + " " + exact(t.getTranslateY());
+    }
+
+    /** The picture's transform from the unit square (y up, as PDF and PostScript place images) to the drawing. */
+    private static java.awt.geom.AffineTransform unitToModel(VectorDrawing.Picture p) {
+        java.awt.geom.AffineTransform t = new java.awt.geom.AffineTransform(p.toModel());
+        t.concatenate(new java.awt.geom.AffineTransform(p.image().getWidth(), 0, 0, -p.image().getHeight(), 0, p.image().getHeight()));
+        return t;
+    }
+
+    /** A 1-bit picture's two colours as ARGB (index 0 = clear bits, 1 = set bits), or null for any other picture. */
+    private static int[] twoColours(BufferedImage img) {
+        if (img.getType() != BufferedImage.TYPE_BYTE_BINARY || !(img.getColorModel() instanceof java.awt.image.IndexColorModel cm)
+                || cm.getMapSize() != 2) return null;
+        return new int[]{cm.getRGB(0), cm.getRGB(1)};
+    }
+
+    /** A 1-bit picture's packed rows, top first ((width + 7) / 8 bytes each, first pixel in the top bit). */
+    private static byte[] bits(BufferedImage img) {
+        return ((java.awt.image.DataBufferByte) img.getRaster().getDataBuffer()).getData();
+    }
+
+    private static String hexBytes(byte[] b) {
+        StringBuilder sb = new StringBuilder(b.length * 2 + b.length / 36);
+        for (int i = 0; i < b.length; i++) {
+            sb.append(Character.forDigit((b[i] >> 4) & 15, 16)).append(Character.forDigit(b[i] & 15, 16));
+            if (i % 36 == 35) sb.append('\n');
+        }
+        return sb.toString();
+    }
+
+    private static byte[] deflate(byte[] b) throws IOException {
+        ByteArrayOutputStream z = new ByteArrayOutputStream();
+        try (DeflaterOutputStream dz = new DeflaterOutputStream(z)) { dz.write(b); }
+        return z.toByteArray();
+    }
+
     /**
      * A conical fill (which no output format has) as colour wedges, one per 8-bit colour step, to be clipped to the
      * shape and drawn in order: each covers everything from its blend position on, over the ones before, so no seams
@@ -314,7 +367,13 @@ public final class Exporter {
         content.append("q\n").append(exact(s)).append(" 0 0 ").append(exact(-s)).append(' ')
                 .append(exact(-b.getX() * s)).append(' ').append(exact((b.getY() + b.getHeight()) * s)).append(" cm\n");
         content.append("1 j 1 J\n");
+        List<VectorDrawing.Picture> pictures = new ArrayList<>();
         for (VectorDrawing.Item it : v.items()) {
+            if (it.picture() != null) {
+                pictures.add(it.picture());
+                content.append("q\n").append(matrix(unitToModel(it.picture()))).append(" cm\n/Im").append(pictures.size()).append(" Do\nQ\n");
+                continue;
+            }
             String path = pdfPath(it.path(), false);
             VectorDrawing.Fill f = it.fill();
             VectorDrawing.Pen pen = it.pen();
@@ -353,6 +412,38 @@ public final class Exporter {
             for (int i = 0; i < shadings.size(); i++) res.append("/Sh").append(i + 1).append(' ').append(5 + i).append(" 0 R ");
             res.append(">>");
         }
+        // pictures: RGB samples (and an alpha soft mask when any pixel is not opaque), Flate compressed, lossless
+        List<byte[]> pictureObjects = new ArrayList<>();
+        int nextObj = 5 + shadings.size();
+        if (!pictures.isEmpty()) res.append(" /XObject << ");
+        for (int i = 0; i < pictures.size(); i++) {
+            BufferedImage img = pictures.get(i).image();
+            int w = img.getWidth(), h = img.getHeight();
+            byte[] rgb = new byte[w * h * 3], alpha = new byte[w * h];
+            boolean transparent = false;
+            int[] row = new int[w];
+            for (int y = 0; y < h; y++) {
+                img.getRGB(0, y, w, 1, row, 0, w);
+                for (int x = 0, k = y * w; x < w; x++, k++) {
+                    int c = row[x];
+                    rgb[3 * k] = (byte) (c >> 16); rgb[3 * k + 1] = (byte) (c >> 8); rgb[3 * k + 2] = (byte) c;
+                    alpha[k] = (byte) (c >>> 24);
+                    transparent |= (c >>> 24) != 255;
+                }
+            }
+            String smask = "";
+            if (transparent) {
+                byte[] a = deflate(alpha);
+                pictureObjects.add(streamObject("<< /Type /XObject /Subtype /Image /Width " + w + " /Height " + h
+                        + " /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode /Length " + a.length + " >>", a));
+                smask = " /SMask " + (nextObj++) + " 0 R";
+            }
+            byte[] samples = deflate(rgb);
+            pictureObjects.add(streamObject("<< /Type /XObject /Subtype /Image /Width " + w + " /Height " + h
+                    + " /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode" + smask + " /Length " + samples.length + " >>", samples));
+            res.append("/Im").append(i + 1).append(' ').append(nextObj++).append(" 0 R ");
+        }
+        if (!pictures.isEmpty()) res.append(">>");
         writeObj(out, offsets, "<< /Type /Catalog /Pages 2 0 R >>");
         writeObj(out, offsets, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
         writeObj(out, offsets, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 " + num(pw) + " " + num(ph)
@@ -362,6 +453,12 @@ public final class Exporter {
         out.write(stream);
         out.write("\nendstream\nendobj\n".getBytes(StandardCharsets.ISO_8859_1));
         for (String sh : shadings) writeObj(out, offsets, sh);
+        for (byte[] o : pictureObjects) {
+            offsets.add(out.size());
+            out.write((offsets.size() + " 0 obj\n").getBytes(StandardCharsets.ISO_8859_1));
+            out.write(o);
+            out.write("\nendobj\n".getBytes(StandardCharsets.ISO_8859_1));
+        }
         int xref = out.size();
         StringBuilder x = new StringBuilder("xref\n0 " + (offsets.size() + 1) + "\n0000000000 65535 f \n");
         for (int o : offsets) x.append(String.format(Locale.ROOT, "%010d 00000 n \n", o));
@@ -370,12 +467,52 @@ public final class Exporter {
         return out.toByteArray();
     }
 
+    /** A stream object's body: its dictionary, then the data. */
+    private static byte[] streamObject(String dict, byte[] data) {
+        ByteArrayOutputStream o = new ByteArrayOutputStream(data.length + dict.length() + 32);
+        o.writeBytes((dict + "\nstream\n").getBytes(StandardCharsets.ISO_8859_1));
+        o.writeBytes(data);
+        o.writeBytes("\nendstream".getBytes(StandardCharsets.ISO_8859_1));
+        return o.toByteArray();
+    }
+
     private static void writeObj(ByteArrayOutputStream out, List<Integer> offsets, String body) throws IOException {
         offsets.add(out.size());
         out.write(((offsets.size()) + " 0 obj\n" + body + "\nendobj\n").getBytes(StandardCharsets.ISO_8859_1));
     }
 
     // ------------------------------------------------------------------ EPS (PostScript Level 3 shading)
+
+    /**
+     * A picture in PostScript: a 1-bit one as an imagemask per opaque colour (so transparent pixels stay transparent),
+     * any other as 8-bit RGB samples.  Data as hex.
+     */
+    private static void epsPicture(StringBuilder sb, VectorDrawing.Picture p) {
+        BufferedImage img = p.image();
+        int w = img.getWidth(), h = img.getHeight();
+        sb.append("gsave\n[").append(matrix(unitToModel(p))).append("] concat\n");
+        int[] two = twoColours(img);
+        if (two != null) {
+            String data = hexBytes(bits(img));
+            for (int bit = 0; bit < 2; bit++) {
+                if ((two[bit] >>> 24) == 0) continue;   // transparent
+                sb.append(rgb01(two[bit])).append(" setrgbcolor\n").append(w).append(' ').append(h).append(bit == 1 ? " true" : " false")
+                        .append(" [").append(w).append(" 0 0 ").append(-h).append(" 0 ").append(h).append("]\ncurrentfile /ASCIIHexDecode filter imagemask\n")
+                        .append(data).append(">\n");
+            }
+        } else {
+            byte[] rgb = new byte[w * h * 3];
+            int[] row = new int[w];
+            for (int y = 0; y < h; y++) {
+                img.getRGB(0, y, w, 1, row, 0, w);
+                for (int x = 0, k = 3 * y * w; x < w; x++, k += 3) { rgb[k] = (byte) (row[x] >> 16); rgb[k + 1] = (byte) (row[x] >> 8); rgb[k + 2] = (byte) row[x]; }
+            }
+            sb.append("/DeviceRGB setcolorspace\n<< /ImageType 1 /Width ").append(w).append(" /Height ").append(h)
+                    .append(" /BitsPerComponent 8 /Decode [0 1 0 1 0 1] /ImageMatrix [").append(w).append(" 0 0 ").append(-h).append(" 0 ").append(h)
+                    .append("] /DataSource currentfile /ASCIIHexDecode filter >> image\n").append(hexBytes(rgb)).append(">\n");
+        }
+        sb.append("grestore\n");
+    }
 
     static String eps(VectorDrawing v, int size) {
         Rectangle2D b = v.bounds();
@@ -388,6 +525,7 @@ public final class Exporter {
         sb.append("gsave\n[").append(exact(s)).append(" 0 0 ").append(exact(-s)).append(' ').append(exact(-b.getX() * s)).append(' ')
                 .append(exact((b.getY() + b.getHeight()) * s)).append("] concat\n1 setlinejoin 1 setlinecap\n");
         for (VectorDrawing.Item it : v.items()) {
+            if (it.picture() != null) { epsPicture(sb, it.picture()); continue; }
             String path = pdfPath(it.path(), true);
             VectorDrawing.Fill f = it.fill();
             VectorDrawing.Pen pen = it.pen();

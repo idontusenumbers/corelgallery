@@ -40,7 +40,28 @@ public final class VectorDrawing implements Drawing {
         public Pen(int rgb, double width) { this(rgb, width, false); }
     }
 
-    public record Item(Path2D path, Fill fill, Pen pen) {}
+    /**
+     * A bitmap embedded in the drawing: {@code toModel} maps the image's pixel space (x right, y down, the image
+     * covering 0..width x 0..height) into drawing coordinates.  Pixels may be transparent.
+     */
+    public record Picture(java.awt.image.BufferedImage image, AffineTransform toModel) {
+        /** The area the picture covers, in drawing coordinates. */
+        public Rectangle2D bounds() {
+            return toModel.createTransformedShape(new Rectangle2D.Double(0, 0, image.getWidth(), image.getHeight())).getBounds2D();
+        }
+
+        public void draw(Graphics2D g) { g.drawImage(image, toModel, null); }
+    }
+
+    /** A shape (fill and outline), or a picture ({@code picture} set; the path is then its outline and is not drawn). */
+    public record Item(Path2D path, Fill fill, Pen pen, Picture picture) {
+        public Item(Path2D path, Fill fill, Pen pen) { this(path, fill, pen, null); }
+
+        public static Item of(Picture p) {
+            return new Item(new Path2D.Double(p.toModel.createTransformedShape(
+                    new Rectangle2D.Double(0, 0, p.image.getWidth(), p.image.getHeight()))), Fill.NONE, null, p);
+        }
+    }
 
     private final Rectangle2D bounds;
     private final List<Item> items;
@@ -242,6 +263,7 @@ public final class VectorDrawing implements Drawing {
         Paint oldPaint = g.getPaint();
         Stroke oldStroke = g.getStroke();
         for (Item it : items) {
+            if (it.picture() != null) { it.picture().draw(g); continue; }
             boolean behind = it.pen() != null && it.pen().behind();
             if (behind) stroke(g, it, scale, minDevicePx);
             if (it.fill().kind() != Fill.Kind.NONE) {

@@ -39,7 +39,7 @@ public final class CompactDrawing implements Drawing {
     private byte[] data;
     /** Per shape i: [2i] = first segment; [2i+1] = (first coordinate byte, relative to xyBase) << 1 | outline behind fill. [2n] = end. */
     private int[] index;
-    private Object[] paint;           // per shape i: [2i] = fill Paint, [2i+1] = pen Color; null = none
+    private Object[] paint;           // per shape i: [2i] = fill Paint (or a VectorDrawing.Picture), [2i+1] = pen Color; null = none
     private float[] penWidth;         // per shape
 
     private CompactDrawing(Rectangle2D bounds, int n, int xyBase, byte[] data, int[] index, Object[] paint, float[] penWidth) {
@@ -84,6 +84,7 @@ public final class CompactDrawing implements Drawing {
         float strokeWidth = -1;
         for (int i = 0; i < n; i++) {
             shape.item = i;
+            if (paint[2 * i] instanceof VectorDrawing.Picture pic) { pic.draw(g); continue; }
             Paint fill = (Paint) paint[2 * i];
             Color pen = (Color) paint[2 * i + 1];
             boolean under = pen != null && (index[2 * i + 1] & 1) != 0;
@@ -287,7 +288,7 @@ public final class CompactDrawing implements Drawing {
         private byte[] seg = new byte[4096];
         private int nxy, nseg, n;
         private int[] segStart = new int[256], xyStart = new int[256];
-        private Paint[] fill = new Paint[256];
+        private Object[] fill = new Object[256];   // Paint, or a Picture
         private Color[] pen = new Color[256];
         private float[] penWidth = new float[256];
         private boolean[] behind = new boolean[256];
@@ -336,6 +337,15 @@ public final class CompactDrawing implements Drawing {
         }
         @Override public void closePath() { seg[nseg++] = CLOSE; }
 
+        /** A picture: a shape with no segments, whose fill slot holds the picture. */
+        @Override public void image(VectorDrawing.Picture picture) {
+            begin(VectorDrawing.Fill.NONE, null, 0);
+            segStart[n + 1] = nseg;
+            xyStart[n + 1] = nxy;
+            fill[n] = picture;
+            n++;
+        }
+
         @Override public void end() {
             VectorDrawing.Fill f = curFill;
             segStart[n + 1] = nseg;
@@ -350,6 +360,9 @@ public final class CompactDrawing implements Drawing {
         }
 
         private Rectangle2D itemBounds(int i) {
+            // as VectorDrawing.Item.of: the bounds of the picture's outline
+            if (fill[i] instanceof VectorDrawing.Picture p) return new Path2D.Double(p.toModel().createTransformedShape(
+                    new Rectangle2D.Double(0, 0, p.image().getWidth(), p.image().getHeight()))).getBounds2D();
             tmp.reset();
             int p = xyStart[i];
             for (int s = segStart[i]; s < segStart[i + 1]; s++) {
