@@ -16,7 +16,7 @@ Pure Java 17+ / Swing, no dependencies.
 (or `./gradlew run`). The Gradle wrapper downloads Gradle itself on first use; only a JDK 17+ is needed.
 
 1. Click **Add discs…** and choose the folder with GALLERY1M01–14.iso (scans take a minute per disc; results are cached in ~/.corelgallery).
-2. Type keywords. Corel's own keyword database (disc 1) is used, plus file/folder names. Terms are ANDed; `-word` excludes; `ext:ccx` filters by type.
+2. Type keywords. Corel's own keyword database (disc 1) is used, plus file and folder names: whole or the start of a name (`busin279`, `busin279.ccx`, `nasi13`, `housfurn`), and a term with a `/` matches anywhere in the path (`business/busin`). Terms are ANDed; `-word` excludes; `ext:ccx` filters by type.
 3. Select a thumbnail, pick SVG / PDF / EPS / Adobe Illustrator / WMF / PNG / original, **Export…**. You can also drag a thumbnail into Finder.
 
 Supported: .ccx/.cmx vectors (own decoder), BMP/PNG/JPG/TIFF, and Corel .WI photos. Not yet: text objects inside CCX, .cdr/.wmf/.emf.

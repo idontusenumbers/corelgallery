@@ -669,7 +669,7 @@ public final class Catalog {
                         extra.getOrDefault(it.fileName().toLowerCase(Locale.ROOT), ""));
                 String[] dirs = dirTokens.computeIfAbsent(it.folder(), fo -> {
                     String t = fo + " " + folderTitles(fo);
-                    return tokens(t);
+                    return withWhole(tokens(t), fo.split("/"));
                 });
                 int lst = -1;
                 if (lstKeys != null) {
@@ -680,11 +680,25 @@ public final class Catalog {
                         if (li != null) { if (lst < 0) lst = li; map[li] = idx.size(); }
                     }
                 }
-                idx.add(new Indexed(it, tokens(it.baseName() + " " + displayName(it) + " " + more), dirs, lst));
+                idx.add(new Indexed(it, withWhole(tokens(it.baseName() + " " + displayName(it) + " " + more),
+                        it.fileName(), it.baseName()), dirs, lst));
             }
         }
         index = idx;
         lstToIdx = map;
+    }
+
+    /**
+     * {@code toks} plus the given names whole and lower-cased, so a file or folder name can be searched as typed
+     * ("busin279", "busin279.ccx", "nasi13"): the word tokens split it at digits and drop the numbers.
+     */
+    private static String[] withWhole(String[] toks, String... names) {
+        List<String> out = new ArrayList<>(Arrays.asList(toks));
+        for (String n : names) {
+            String w = n.toLowerCase(Locale.ROOT);
+            if (!w.isEmpty() && !out.contains(w)) out.add(w);
+        }
+        return out.toArray(new String[0]);
     }
 
     private static boolean hit(String[] toks, String term) {
@@ -881,13 +895,17 @@ public final class Catalog {
             for (int t = 0; t < inc.size(); t++) {
                 String term = inc.get(t);
                 int s = kw[t] != null ? kw[t][i] : 0;
-                if (hit(ix.name(), term)) s = Math.max(s, 3) + (s > 0 ? 1 : 0);
+                if (term.indexOf('/') >= 0) {   // part of a path, e.g. "business/busin"
+                    if (ix.item().path().toLowerCase(Locale.ROOT).contains(term)) s = Math.max(s, 3);
+                } else if (hit(ix.name(), term)) s = Math.max(s, 3) + (s > 0 ? 1 : 0);
                 else if (s == 0 && hit(ix.dirs(), term)) s = 1;
                 if (s == 0) continue outer;
                 score += s;
             }
             for (int t = 0; t < exc.size(); t++) {
-                if (hit(ix.name(), exc.get(t)) || hit(ix.dirs(), exc.get(t)) || (excKw[t] != null && excKw[t][i])) continue outer;
+                String e = exc.get(t);
+                if (hit(ix.name(), e) || hit(ix.dirs(), e) || (excKw[t] != null && excKw[t][i])
+                        || e.indexOf('/') >= 0 && ix.item().path().toLowerCase(Locale.ROOT).contains(e)) continue outer;
             }
             hits.add(new Scored(ix.item(), score));
         }
