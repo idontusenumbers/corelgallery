@@ -65,24 +65,36 @@ public final class Catalog {
 
     // ---------------------------------------------------------------- persistence
 
+    /** The object in cache file {@code name} (in the home folder), or null when it is missing, unreadable or old. */
     @SuppressWarnings("unchecked")
-    public synchronized void load() {
+    <T> T readCache(String name) {
+        Path f = home.resolve(name);
+        if (!Files.isRegularFile(f)) return null;
+        try (ObjectInputStream in = new ObjectInputStream(new BufferedInputStream(Files.newInputStream(f), IO_BUFFER))) {
+            return (T) in.readObject();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** Stores {@code o} in cache file {@code name}; a failure only means it is worked out again next time. */
+    void writeCache(String name, Object o) {
         try {
             Files.createDirectories(home);
-            Path f = home.resolve("catalog.ser");
-            if (Files.exists(f)) {
-                try (ObjectInputStream in = new ObjectInputStream(new BufferedInputStream(Files.newInputStream(f), IO_BUFFER))) {
-                    records.putAll((Map<String, SourceRecord>) in.readObject());
-                }
+            try (ObjectOutputStream out = new ObjectOutputStream(new BufferedOutputStream(Files.newOutputStream(home.resolve(name)), IO_BUFFER))) {
+                out.writeObject(o);
             }
-            Path c = home.resolve("corel.ser");
-            if (Files.exists(c)) {
-                try (ObjectInputStream in = new ObjectInputStream(new BufferedInputStream(Files.newInputStream(c), IO_BUFFER))) {
-                    corel = (CorelIndex) in.readObject();
-                }
-            }
-        } catch (Exception e) {
-            records.clear();   // unreadable/old cache: start over
+        } catch (IOException ignored) {
+        }
+    }
+
+    public synchronized void load() {
+        try {
+            Map<String, SourceRecord> r = readCache("catalog.ser");
+            if (r != null) records.putAll(r);
+            corel = readCache("corel.ser");
+        } catch (ClassCastException e) {
+            records.clear();   // an old cache: start over
             corel = null;
         }
         loadAux();
@@ -90,19 +102,16 @@ public final class Catalog {
     }
 
     /** Friendly names and GIF web art: cached in names.ser / webart.ser, rebuilt from the sources if either is missing. */
-    @SuppressWarnings("unchecked")
     private void loadAux() {
-        Path nf = home.resolve("names.ser"), wf = home.resolve("webart.ser");
-        if (Files.exists(nf) && Files.exists(wf)) {
-            try (ObjectInputStream in = new ObjectInputStream(new BufferedInputStream(Files.newInputStream(nf), IO_BUFFER));
-                 ObjectInputStream in2 = new ObjectInputStream(new BufferedInputStream(Files.newInputStream(wf), IO_BUFFER))) {
-                Map<String, String> n = (Map<String, String>) in.readObject();
-                Map<String, WebArt> w = (Map<String, WebArt>) in2.readObject();
+        try {
+            Map<String, String> n = readCache("names.ser");
+            Map<String, WebArt> w = readCache("webart.ser");
+            if (n != null && w != null) {
                 names = n;
                 webart = w;
                 return;
-            } catch (Exception ignored) {
             }
+        } catch (ClassCastException ignored) {
         }
         // first run after an upgrade (or a lost cache): list the sources again
         Map<String, String> m = new HashMap<>();
@@ -133,16 +142,8 @@ public final class Catalog {
     }
 
     private void saveAux() {
-        try (ObjectOutputStream out = new ObjectOutputStream(
-                new BufferedOutputStream(Files.newOutputStream(home.resolve("names.ser"))))) {
-            out.writeObject(new HashMap<>(names));
-        } catch (IOException ignored) {
-        }
-        try (ObjectOutputStream out = new ObjectOutputStream(
-                new BufferedOutputStream(Files.newOutputStream(home.resolve("webart.ser")), IO_BUFFER))) {
-            out.writeObject(new LinkedHashMap<>(webart));
-        } catch (IOException ignored) {
-        }
+        writeCache("names.ser", new HashMap<>(names));
+        writeCache("webart.ser", new LinkedHashMap<>(webart));
     }
 
     /** CATALOG.CFG: "folder,Title" lines.  Longname.cfg: "file,Long name[,numbers]" lines for its own folder. */
@@ -270,22 +271,10 @@ public final class Catalog {
     }
 
     public synchronized void save() {
-        try {
-            Files.createDirectories(home);
-            try (ObjectOutputStream out = new ObjectOutputStream(
-                    new BufferedOutputStream(Files.newOutputStream(home.resolve("catalog.ser")), IO_BUFFER))) {
-                out.writeObject(new LinkedHashMap<>(records));
-            }
-            saveAux();
-            CorelIndex c = corel;
-            if (c != null) {
-                try (ObjectOutputStream out = new ObjectOutputStream(
-                        new BufferedOutputStream(Files.newOutputStream(home.resolve("corel.ser")), IO_BUFFER))) {
-                    out.writeObject(c);
-                }
-            }
-        } catch (IOException ignored) {
-        }
+        writeCache("catalog.ser", new LinkedHashMap<>(records));
+        saveAux();
+        CorelIndex c = corel;
+        if (c != null) writeCache("corel.ser", c);
     }
 
     // ---------------------------------------------------------------- sources
@@ -573,24 +562,14 @@ public final class Catalog {
     /** Loads the cached duplicate groups, or works them out (reads the preview of every CCX file). Blocking. */
     public void computeDuplicates(DupProgress progress) {
         String sig = dupSignature();
-        Path f = home.resolve("dupes.ser");
-        if (Files.exists(f)) {
-            try (ObjectInputStream in = new ObjectInputStream(new BufferedInputStream(Files.newInputStream(f), IO_BUFFER))) {
-                Duplicates d = (Duplicates) in.readObject();
-                if (d.version == Duplicates.VERSION && d.signature.equals(sig)) { dupes = d; return; }
-            } catch (Exception ignored) {
-            }
+        if (readCache("dupes.ser") instanceof Duplicates d && d.version == Duplicates.VERSION && d.signature.equals(sig)) {
+            dupes = d;
+            return;
         }
         List<ClipartItem> ccx = new ArrayList<>();
         for (Indexed ix : index) if (ix.item().ext().equals("ccx")) ccx.add(ix.item());
         Duplicates d = Duplicates.compute(this, ccx, sig, progress::update);
-        try {
-            Files.createDirectories(home);
-            try (ObjectOutputStream out = new ObjectOutputStream(new BufferedOutputStream(Files.newOutputStream(f), IO_BUFFER))) {
-                out.writeObject(d);
-            }
-        } catch (IOException ignored) {
-        }
+        writeCache("dupes.ser", d);
         dupes = d;
     }
 

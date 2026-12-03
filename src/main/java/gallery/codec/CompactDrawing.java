@@ -17,7 +17,7 @@ import java.util.function.IntFunction;
 import java.util.function.ToIntFunction;
 
 /**
- * A read-only {@link VectorDrawing} packed into four primitive arrays, for the thumbnail cache only (exports always
+ * A read-only {@link VectorDrawing} packed into three arrays, for the thumbnail cache only (exports always
  * decode the file again into a full {@link VectorDrawing}).  Coordinates are CMX's own 16-bit integers, stored
  * losslessly as zigzag varint deltas: most points are near the previous one, so they take one byte instead of two.
  * Fills are turned into {@link Paint}s once, when the drawing is built.  Drawing it allocates almost nothing (one
@@ -38,19 +38,21 @@ public final class CompactDrawing implements Drawing {
      * x and y alternately, each a zigzag varint of the difference from the shape's previous x (or y), starting at 0.
      */
     private byte[] data;
-    /** Per shape i: [2i] = first segment; [2i+1] = (first coordinate byte, relative to xyBase) << 1 | outline behind fill. [2n] = end. */
+    /** Per shape i: [2i] = first segment; [2i+1] = first coordinate byte, relative to xyBase. [2n] = end. */
     private int[] index;
-    private Object[] paint;           // per shape i: [2i] = fill Paint (or a VectorDrawing.Picture / Clip), [2i+1] = VectorDrawing.Pen; null = none
-    private float[] penWidth;         // per shape
+    /**
+     * Per shape i: [2i] = fill Paint, or a VectorDrawing.Picture / Clip, or a VectorDrawing (a full-precision shape: text);
+     * [2i+1] = VectorDrawing.Pen; null = none.
+     */
+    private Object[] paint;
 
-    private CompactDrawing(Rectangle2D bounds, int n, int xyBase, byte[] data, int[] index, Object[] paint, float[] penWidth) {
+    private CompactDrawing(Rectangle2D bounds, int n, int xyBase, byte[] data, int[] index, Object[] paint) {
         this.bounds = bounds;
         this.n = n;
         this.xyBase = xyBase;
         this.data = data;
         this.index = index;
         this.paint = paint;
-        this.penWidth = penWidth;
     }
 
     @Override public Rectangle2D bounds() { return bounds; }
@@ -65,19 +67,17 @@ public final class CompactDrawing implements Drawing {
         BYTES.give(data);
         INTS.give(index);
         OBJECTS.give(paint);
-        FLOATS.give(penWidth);
         data = null;
         index = null;
         paint = null;
-        penWidth = null;
     }
 
-    /** Same as {@link VectorDrawing#draw}: hairlines kept at least ~0.8 device pixels wide. */
+    /** Same as {@link VectorDrawing#draw}. */
     @Override public void draw(Graphics2D g) {
         AffineTransform t = g.getTransform();
         double scale = Math.sqrt(Math.abs(t.getDeterminant()));
         if (scale <= 0) scale = 1;
-        double minWidth = 0.8 / scale;
+        double minWidth = VectorDrawing.MIN_LINE_PX / scale;
         Paint oldPaint = g.getPaint();
         Stroke oldStroke = g.getStroke();
         ShapeView shape = new ShapeView();
@@ -90,7 +90,7 @@ public final class CompactDrawing implements Drawing {
             if (paint[2 * i] instanceof VectorDrawing text) { text.draw(g); continue; }   // text, at full precision
             Paint fill = (Paint) paint[2 * i];
             VectorDrawing.Pen pen = (VectorDrawing.Pen) paint[2 * i + 1];
-            boolean under = pen != null && (index[2 * i + 1] & 1) != 0;
+            boolean under = pen != null && pen.behind();
             for (int pass = 0; pass < 3; pass++) {
                 if (pass == 1) {
                     if (fill != null) { g.setPaint(fill); g.fill(shape); }
@@ -135,7 +135,7 @@ public final class CompactDrawing implements Drawing {
         void start(int item, AffineTransform at) {
             s = index[2 * item];
             end = index[2 * item + 2];
-            p = xyBase + (index[2 * item + 1] >>> 1);
+            p = xyBase + index[2 * item + 1];
             x = y = 0;
             this.at = at == null || at.isIdentity() ? null : at;
             load();
@@ -216,7 +216,7 @@ public final class CompactDrawing implements Drawing {
         }
         long coords = 0;
         for (int s = 0; s < segs; s++) coords += 2L * points((data[s >> 2] >>> ((s & 3) << 1)) & 3);
-        long held = data.length + 4L * index.length + 4L * paint.length + 4L * penWidth.length;
+        long held = data.length + 4L * index.length + 4L * paint.length;
         return new long[]{held, coords, segs, xyBase + coordBytes, n};
     }
 
@@ -229,7 +229,6 @@ public final class CompactDrawing implements Drawing {
     private static final Pool<byte[]> BYTES = new Pool<>(byte[]::new, a -> a.length, 1);
     private static final Pool<int[]> INTS = new Pool<>(int[]::new, a -> a.length, 4);
     private static final Pool<Object[]> OBJECTS = new Pool<>(Object[]::new, a -> a.length, 4);
-    private static final Pool<float[]> FLOATS = new Pool<>(float[]::new, a -> a.length, 4);
 
     /**
      * Rounds a length up to its size class: 16 and up, multiples of a quarter of a power of two (16, 20, 24, 28, 32,
@@ -290,10 +289,8 @@ public final class CompactDrawing implements Drawing {
         private byte[] seg = new byte[4096];
         private int nxy, nseg, n;
         private int[] segStart = new int[256], xyStart = new int[256];
-        private Object[] fill = new Object[256];   // Paint, or a Picture
+        private Object[] fill = new Object[256];   // as CompactDrawing.paint's fill slots
         private VectorDrawing.Pen[] pen = new VectorDrawing.Pen[256];
-        private float[] penWidth = new float[256];
-        private boolean[] behind = new boolean[256];
         private byte[] enc = new byte[16384];
         private VectorDrawing.Fill curFill;
         private final Path2D.Double tmp = new Path2D.Double(Path2D.WIND_EVEN_ODD, 1024);
@@ -315,8 +312,6 @@ public final class CompactDrawing implements Drawing {
                 xyStart = Arrays.copyOf(xyStart, c);
                 fill = Arrays.copyOf(fill, c);
                 pen = Arrays.copyOf(pen, c);
-                penWidth = Arrays.copyOf(penWidth, c);
-                behind = Arrays.copyOf(behind, c);
             }
             // each node adds at most 2 coordinates, and at most one segment plus a close
             if (nxy + 2 * nodes > xy.length) xy = Arrays.copyOf(xy, Math.max(xy.length * 2, nxy + 2 * nodes));
@@ -325,8 +320,6 @@ public final class CompactDrawing implements Drawing {
             xyStart[n] = nxy;
             curFill = f;
             pen[n] = p;
-            penWidth[n] = p == null ? 0 : (float) p.width();
-            behind[n] = p != null && p.behind();
         }
 
         @Override public void moveTo(int x, int y) { seg[nseg++] = MOVE; xy[nxy++] = (short) x; xy[nxy++] = (short) y; }
@@ -339,30 +332,20 @@ public final class CompactDrawing implements Drawing {
         }
         @Override public void closePath() { seg[nseg++] = CLOSE; }
 
-        /** A picture: a shape with no segments, whose fill slot holds the picture. */
-        @Override public void image(VectorDrawing.Picture picture) {
-            begin(VectorDrawing.Fill.NONE, null, 0);
-            segStart[n + 1] = nseg;
-            xyStart[n + 1] = nxy;
-            fill[n] = picture;
-            n++;
-        }
+        @Override public void image(VectorDrawing.Picture picture) { whole(picture); }
+        @Override public void clip(VectorDrawing.Clip clip) { whole(clip); }
 
-        /** A full-precision shape (text): kept as a one-item VectorDrawing in the fill slot, drawn the same way. */
+        /** A full-precision shape (text): kept as a one-item VectorDrawing, drawn the same way. */
         @Override public void shape(Path2D path, VectorDrawing.Fill f, VectorDrawing.Pen p) {
-            begin(VectorDrawing.Fill.NONE, null, 0);
-            segStart[n + 1] = nseg;
-            xyStart[n + 1] = nxy;
-            fill[n] = new VectorDrawing(path.getBounds2D(), List.of(new VectorDrawing.Item(path, f, p)));
-            n++;
+            whole(new VectorDrawing(path.getBounds2D(), List.of(new VectorDrawing.Item(path, f, p))));
         }
 
-        /** A PowerClip's contents: like a picture, a shape with no segments holding the clip in its fill slot. */
-        @Override public void clip(VectorDrawing.Clip clip) {
+        /** An item kept whole (a picture, a PowerClip, a full-precision shape): a shape with no segments holding it. */
+        private void whole(Object item) {
             begin(VectorDrawing.Fill.NONE, null, 0);
             segStart[n + 1] = nseg;
             xyStart[n + 1] = nxy;
-            fill[n] = clip;
+            fill[n] = item;
             n++;
         }
 
@@ -380,9 +363,7 @@ public final class CompactDrawing implements Drawing {
         }
 
         private Rectangle2D itemBounds(int i) {
-            // as VectorDrawing.Item.of: the bounds of the picture's outline
-            if (fill[i] instanceof VectorDrawing.Picture p) return new Path2D.Double(p.toModel().createTransformedShape(
-                    new Rectangle2D.Double(0, 0, p.image().getWidth(), p.image().getHeight()))).getBounds2D();
+            if (fill[i] instanceof VectorDrawing.Picture p) return p.bounds();
             if (fill[i] instanceof VectorDrawing.Clip c) return c.path().getBounds2D();
             if (fill[i] instanceof VectorDrawing vd) return vd.items().get(0).path().getBounds2D();
             tmp.reset();
@@ -422,7 +403,7 @@ public final class CompactDrawing implements Drawing {
             int e = 0;
             for (int i = 0; i < n; i++) {
                 index[2 * i] = segStart[i];
-                index[2 * i + 1] = e << 1 | (behind[i] ? 1 : 0);
+                index[2 * i + 1] = e;
                 int px = 0, py = 0;
                 for (int k = xyStart[i]; k < xyStart[i + 1]; k += 2) {
                     e = writeZigzag(enc, e, xy[k] - px);
@@ -442,9 +423,7 @@ public final class CompactDrawing implements Drawing {
                 paint[2 * i] = fill[i];
                 paint[2 * i + 1] = pen[i];
             }
-            float[] widths = FLOATS.take(n);
-            System.arraycopy(penWidth, 0, widths, 0, n);
-            return new CompactDrawing(bounds, n, segBytes, data, index, paint, widths);
+            return new CompactDrawing(bounds, n, segBytes, data, index, paint);
         }
 
         private static int writeZigzag(byte[] b, int p, int v) {

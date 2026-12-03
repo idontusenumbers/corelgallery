@@ -4,12 +4,7 @@ import gallery.codec.CcxDecoder;
 
 import java.awt.Font;
 import java.io.ByteArrayInputStream;
-import java.io.IOException;
-import java.io.ObjectInputStream;
-import java.io.ObjectOutputStream;
 import java.io.Serializable;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -74,15 +69,9 @@ public final class DiscFonts implements CcxDecoder.Fonts {
     /** The cached list when it is for the same discs, else a fresh scan (a few seconds), saved for next time. */
     @SuppressWarnings("unchecked")
     private List<Entry> entries() {
-        Path cache = catalog.homeDir().resolve("fonts.ser");
         List<String> sources = catalog.sourceIds();
-        if (Files.isRegularFile(cache)) {
-            try (ObjectInputStream in = new ObjectInputStream(Files.newInputStream(cache))) {
-                if (in.readInt() == VERSION && sources.equals(in.readObject())) return (List<Entry>) in.readObject();
-            } catch (Exception ignored) {
-                // unreadable or old: scan again
-            }
-        }
+        if (catalog.readCache("fonts.ser") instanceof Object[] c && c.length == 3 && Integer.valueOf(VERSION).equals(c[0]) && sources.equals(c[1]))
+            return (List<Entry>) c[2];
         List<Entry> out = new ArrayList<>();
         for (String[] f : catalog.listFiles(".ttf")) {
             try {
@@ -95,16 +84,7 @@ public final class DiscFonts implements CcxDecoder.Fonts {
                 // not a usable TrueType font
             }
         }
-        try {
-            Files.createDirectories(cache.getParent());
-            try (ObjectOutputStream o = new ObjectOutputStream(Files.newOutputStream(cache))) {
-                o.writeInt(VERSION);
-                o.writeObject(new ArrayList<>(sources));
-                o.writeObject(out);
-            }
-        } catch (IOException ignored) {
-            // no cache: scan again next time
-        }
+        catalog.writeCache("fonts.ser", new Object[]{VERSION, new ArrayList<>(sources), out});
         return out;
     }
 }

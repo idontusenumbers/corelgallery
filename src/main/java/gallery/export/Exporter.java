@@ -9,7 +9,7 @@ import gallery.drawing.VectorDrawing;
 import javax.imageio.ImageIO;
 import java.awt.BasicStroke;
 import java.awt.Graphics2D;
-import java.awt.RenderingHints;
+import java.awt.geom.AffineTransform;
 import java.awt.geom.PathIterator;
 import java.awt.geom.Path2D;
 import java.awt.geom.Rectangle2D;
@@ -48,6 +48,10 @@ public final class Exporter {
         public String group() { return this == ORIGINAL ? null : vector ? "Vector" : "Raster"; }
         /** Formats whose size is a physical length in points rather than pixels. */
         public boolean physical() { return this == PDF || this == EPS || this == AI || this == WMF; }
+        /** The longest side exports get unless asked otherwise: 8 inches (576 pt) for physical formats, else 1024 px. */
+        public int defaultSize() { return physical() ? 576 : 1024; }
+        /** The file extension for {@code item} in this format (the original keeps its own). */
+        public String extFor(ClipartItem item) { return this == ORIGINAL ? item.ext() : ext; }
         @Override public String toString() { return label; }
     }
 
@@ -89,8 +93,7 @@ public final class Exporter {
         int h = Math.max(1, (int) Math.round(b.getHeight() * scale));
         BufferedImage img = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB);
         Graphics2D g = img.createGraphics();
-        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-        g.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE);
+        Drawing.smooth(g);
         g.scale(scale, scale);
         g.translate(-b.getX(), -b.getY());
         d.draw(g);
@@ -119,11 +122,8 @@ public final class Exporter {
     private static String hex(int rgb) { return String.format("#%06x", rgb & 0xFFFFFF); }
 
     /** Colour as 0..1 components, with 4 decimals so every 8-bit level survives the round trip. */
-    private static String rgb01(int rgb) { return rgb01(rgb, 4); }
-
-    private static String rgb01(int rgb, int digits) {
-        return String.format(Locale.ROOT, "%." + digits + "f %." + digits + "f %." + digits + "f",
-                ((rgb >> 16) & 255) / 255.0, ((rgb >> 8) & 255) / 255.0, (rgb & 255) / 255.0);
+    private static String rgb01(int rgb) {
+        return String.format(Locale.ROOT, "%.4f %.4f %.4f", ((rgb >> 16) & 255) / 255.0, ((rgb >> 8) & 255) / 255.0, (rgb & 255) / 255.0);
     }
 
     /** Path as svg 'd' data (M/L/C/Z). */
@@ -136,8 +136,6 @@ public final class Exporter {
                 case PathIterator.SEG_LINETO -> sb.append('L').append(num(c[0])).append(' ').append(num(c[1]));
                 case PathIterator.SEG_CUBICTO -> sb.append('C').append(num(c[0])).append(' ').append(num(c[1])).append(' ')
                         .append(num(c[2])).append(' ').append(num(c[3])).append(' ').append(num(c[4])).append(' ').append(num(c[5]));
-                case PathIterator.SEG_QUADTO -> sb.append('Q').append(num(c[0])).append(' ').append(num(c[1])).append(' ')
-                        .append(num(c[2])).append(' ').append(num(c[3]));
                 case PathIterator.SEG_CLOSE -> sb.append('Z');
                 default -> { }
             }
@@ -165,9 +163,7 @@ public final class Exporter {
             if (it.picture() != null) {
                 // the bitmap as lossless PNG data, placed by its transform
                 VectorDrawing.Picture pic = it.picture();
-                ByteArrayOutputStream png = new ByteArrayOutputStream();
-                try { ImageIO.write(pic.image(), "png", png); } catch (IOException e) { continue; }
-                String data = "data:image/png;base64," + java.util.Base64.getEncoder().encodeToString(png.toByteArray());
+                String data = pngData(pic.image());
                 body.append("<image width=\"").append(pic.image().getWidth()).append("\" height=\"").append(pic.image().getHeight())
                         .append("\" preserveAspectRatio=\"none\" transform=\"matrix(").append(matrix(pic.toModel()))
                         .append(")\" href=\"").append(data).append("\" xlink:href=\"").append(data).append("\"/>\n");
@@ -328,9 +324,6 @@ public final class Exporter {
                 case PathIterator.SEG_CUBICTO -> sb.append(num(c[0])).append(' ').append(num(c[1])).append(' ')
                         .append(num(c[2])).append(' ').append(num(c[3])).append(' ').append(num(c[4])).append(' ').append(num(c[5]))
                         .append(ps ? " curveto\n" : " c\n");
-                case PathIterator.SEG_QUADTO -> {
-                    // not produced by the decoder; elevate to a cubic is not possible without the current point, so ignore
-                }
                 case PathIterator.SEG_CLOSE -> sb.append(ps ? "closepath\n" : "h\n");
                 default -> { }
             }
@@ -346,12 +339,12 @@ public final class Exporter {
         if (s.get(0).pos() > 0) s.add(0, new VectorDrawing.Stop(0, s.get(0).rgb()));
         if (s.get(s.size() - 1).pos() < 1) s.add(new VectorDrawing.Stop(1, s.get(s.size() - 1).rgb()));
         if (s.size() == 2) {
-            return "<< /FunctionType 2 /Domain [0 1] /C0 [" + rgb01(s.get(0).rgb(), 4) + "] /C1 [" + rgb01(s.get(1).rgb(), 4) + "] /N 1 >>";
+            return "<< /FunctionType 2 /Domain [0 1] /C0 [" + rgb01(s.get(0).rgb()) + "] /C1 [" + rgb01(s.get(1).rgb()) + "] /N 1 >>";
         }
         StringBuilder fns = new StringBuilder(), bounds = new StringBuilder(), enc = new StringBuilder();
         for (int i = 0; i + 1 < s.size(); i++) {
-            fns.append("<< /FunctionType 2 /Domain [0 1] /C0 [").append(rgb01(s.get(i).rgb(), 4)).append("] /C1 [")
-                    .append(rgb01(s.get(i + 1).rgb(), 4)).append("] /N 1 >> ");
+            fns.append("<< /FunctionType 2 /Domain [0 1] /C0 [").append(rgb01(s.get(i).rgb())).append("] /C1 [")
+                    .append(rgb01(s.get(i + 1).rgb())).append("] /N 1 >> ");
             if (i > 0) bounds.append(String.format(Locale.ROOT, "%.4f ", s.get(i).pos()));
             enc.append("0 1 ");
         }
@@ -377,7 +370,7 @@ public final class Exporter {
         return f.isGradient() && VectorDrawing.normalizedStops(f).size() >= 2;
     }
 
-    private record Wedge(Path2D path, int rgb) {}
+    record Wedge(Path2D path, int rgb) {}
 
     // ------------------------------------------------------------------ pattern tiles (PDF, EPS)
 
@@ -403,37 +396,49 @@ public final class Exporter {
     }
 
     /** The tile's art transform: its source region onto the tile rectangle {@code a}. */
-    private static java.awt.geom.AffineTransform artToTile(VectorDrawing.Tile t, Rectangle2D a) {
+    private static AffineTransform artToTile(VectorDrawing.Tile t, Rectangle2D a) {
         Rectangle2D src = t.source();
         double sx = a.getWidth() / src.getWidth(), sy = a.getHeight() / src.getHeight();
-        return new java.awt.geom.AffineTransform(sx, 0, 0, sy, a.getX() - src.getX() * sx, a.getY() - src.getY() * sy);
+        return new AffineTransform(sx, 0, 0, sy, a.getX() - src.getX() * sx, a.getY() - src.getY() * sy);
     }
 
     // ------------------------------------------------------------------ embedded pictures (all formats)
 
     /** The six numbers of a transform as "a b c d e f", exactly. */
-    private static String matrix(java.awt.geom.AffineTransform t) {
+    private static String matrix(AffineTransform t) {
         return exact(t.getScaleX()) + " " + exact(t.getShearY()) + " " + exact(t.getShearX()) + " " + exact(t.getScaleY())
                 + " " + exact(t.getTranslateX()) + " " + exact(t.getTranslateY());
     }
 
     /** The picture's transform from the unit square (y up, as PDF and PostScript place images) to the drawing. */
-    private static java.awt.geom.AffineTransform unitToModel(VectorDrawing.Picture p) {
-        java.awt.geom.AffineTransform t = new java.awt.geom.AffineTransform(p.toModel());
-        t.concatenate(new java.awt.geom.AffineTransform(p.image().getWidth(), 0, 0, -p.image().getHeight(), 0, p.image().getHeight()));
+    private static AffineTransform unitToModel(VectorDrawing.Picture p) {
+        AffineTransform t = new AffineTransform(p.toModel());
+        t.concatenate(new AffineTransform(p.image().getWidth(), 0, 0, -p.image().getHeight(), 0, p.image().getHeight()));
         return t;
     }
 
     /** A 1-bit picture's two colours as ARGB (index 0 = clear bits, 1 = set bits), or null for any other picture. */
-    private static int[] twoColours(BufferedImage img) {
+    static int[] twoColours(BufferedImage img) {
         if (img.getType() != BufferedImage.TYPE_BYTE_BINARY || !(img.getColorModel() instanceof java.awt.image.IndexColorModel cm)
                 || cm.getMapSize() != 2) return null;
         return new int[]{cm.getRGB(0), cm.getRGB(1)};
     }
 
     /** A 1-bit picture's packed rows, top first ((width + 7) / 8 bytes each, first pixel in the top bit). */
-    private static byte[] bits(BufferedImage img) {
+    static byte[] bits(BufferedImage img) {
         return ((java.awt.image.DataBufferByte) img.getRaster().getDataBuffer()).getData();
+    }
+
+    /** An image's pixels as R, G, B bytes, rows top first (alpha dropped). */
+    private static byte[] rgbBytes(BufferedImage img) {
+        int w = img.getWidth(), h = img.getHeight();
+        byte[] rgb = new byte[w * h * 3];
+        int[] row = new int[w];
+        for (int y = 0; y < h; y++) {
+            img.getRGB(0, y, w, 1, row, 0, w);
+            for (int x = 0, k = 3 * y * w; x < w; x++, k += 3) { rgb[k] = (byte) (row[x] >> 16); rgb[k + 1] = (byte) (row[x] >> 8); rgb[k + 2] = (byte) row[x]; }
+        }
+        return rgb;
     }
 
     private static String hexBytes(byte[] b) {
@@ -456,7 +461,7 @@ public final class Exporter {
      * step, to be clipped to the shape and drawn in order: each covers everything from its blend position on, over the
      * ones before, so no seams show between them.
      */
-    private static List<Wedge> bandShapes(VectorDrawing.Fill f, Rectangle2D pb) {
+    static List<Wedge> bandShapes(VectorDrawing.Fill f, Rectangle2D pb) {
         double[] c = VectorDrawing.centre(f, pb);
         double reach = 1 + Math.max(Math.hypot(Math.max(c[0] - pb.getMinX(), pb.getMaxX() - c[0]),
                 Math.max(c[1] - pb.getMinY(), pb.getMaxY() - c[1])), 1);
@@ -502,11 +507,7 @@ public final class Exporter {
         pdfItems(v.items(), content, shadings, pictures, patterns);
         content.append("Q\n");
 
-        ByteArrayOutputStream z = new ByteArrayOutputStream();
-        try (DeflaterOutputStream dz = new DeflaterOutputStream(z)) {
-            dz.write(content.toString().getBytes(StandardCharsets.ISO_8859_1));
-        }
-        byte[] stream = z.toByteArray();
+        byte[] stream = deflate(content.toString().getBytes(StandardCharsets.ISO_8859_1));
 
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         List<Integer> offsets = new ArrayList<>();
@@ -529,7 +530,7 @@ public final class Exporter {
         if (!pictures.isEmpty()) res.append(">>");
         // patterns: tiling patterns whose cell draws the tile (in drawing units, y down); the matrix maps it to the page
         if (!patterns.isEmpty()) {
-            java.awt.geom.AffineTransform page = new java.awt.geom.AffineTransform(s, 0, 0, -s, -b.getX() * s, (b.getY() + b.getHeight()) * s);
+            AffineTransform page = new AffineTransform(s, 0, 0, -s, -b.getX() * s, (b.getY() + b.getHeight()) * s);
             StringBuilder pres = new StringBuilder(" /Pattern << ");
             for (int i = 0; i < patterns.size(); i++) {
                 VectorDrawing.Tile t = (VectorDrawing.Tile) patterns.get(i)[0];
@@ -537,11 +538,11 @@ public final class Exporter {
                 List<VectorDrawing.Picture> imgs = new ArrayList<>();
                 String cell;
                 if (t.image() != null) {
-                    imgs.add(new VectorDrawing.Picture(t.image(), new java.awt.geom.AffineTransform(a.getWidth() / t.image().getWidth(), 0, 0,
+                    imgs.add(new VectorDrawing.Picture(t.image(), new AffineTransform(a.getWidth() / t.image().getWidth(), 0, 0,
                             a.getHeight() / t.image().getHeight(), 0, 0)));
                     cell = "q " + exact(a.getWidth()) + " 0 0 " + exact(-a.getHeight()) + " 0 " + exact(a.getHeight()) + " cm /T1 Do Q\n";
                 } else {
-                    java.awt.geom.AffineTransform m = artToTile(t, new Rectangle2D.Double(0, 0, a.getWidth(), a.getHeight()));
+                    AffineTransform m = artToTile(t, new Rectangle2D.Double(0, 0, a.getWidth(), a.getHeight()));
                     cell = "q " + matrix(m) + " cm\n" + num(VectorDrawing.Pen.MITER_LIMIT) + " M\n" + tileOps(t.art().items(), false, pic -> {
                         imgs.add(pic);
                         return "q " + matrix(unitToModel(pic)) + " cm /T" + imgs.size() + " Do Q\n";
@@ -553,7 +554,7 @@ public final class Exporter {
                     nextObj = nums[1];
                     xres.append("/T").append(k + 1).append(' ').append(nums[0]).append(" 0 R ");
                 }
-                java.awt.geom.AffineTransform pm = new java.awt.geom.AffineTransform(page);
+                AffineTransform pm = new AffineTransform(page);
                 pm.translate(a.getX(), a.getY());
                 byte[] cellData = deflate(cell.getBytes(StandardCharsets.ISO_8859_1));
                 pictureObjects.add(streamObject("<< /Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 " + exact(a.getWidth())
@@ -647,16 +648,14 @@ public final class Exporter {
      */
     private static int[] pdfImageObjects(BufferedImage img, List<byte[]> objects, int next) throws IOException {
         int w = img.getWidth(), h = img.getHeight();
-        byte[] rgb = new byte[w * h * 3], alpha = new byte[w * h];
+        byte[] rgb = rgbBytes(img), alpha = new byte[w * h];
         boolean transparent = false;
         int[] row = new int[w];
         for (int y = 0; y < h; y++) {
             img.getRGB(0, y, w, 1, row, 0, w);
             for (int x = 0, k = y * w; x < w; x++, k++) {
-                int c = row[x];
-                rgb[3 * k] = (byte) (c >> 16); rgb[3 * k + 1] = (byte) (c >> 8); rgb[3 * k + 2] = (byte) c;
-                alpha[k] = (byte) (c >>> 24);
-                transparent |= (c >>> 24) != 255;
+                alpha[k] = (byte) (row[x] >>> 24);
+                transparent |= (row[x] >>> 24) != 255;
             }
         }
         String smask = "";
@@ -691,7 +690,7 @@ public final class Exporter {
     /** PostScript for {@code items}; data ids for tiles and images from dataId[0]. */
     private static void epsItems(List<VectorDrawing.Item> items, StringBuilder sb, int[] dataId) {
         for (VectorDrawing.Item it : items) {
-            if (it.picture() != null) { epsPicture(sb, it.picture()); continue; }
+            if (it.picture() != null) { epsPicture(sb, it.picture(), dataId); continue; }
             if (it.clip() != null) {   // a PowerClip: clip to the container, draw the contents
                 sb.append("gsave newpath\n").append(pdfPath(it.clip().path(), true)).append("eoclip newpath\n");
                 epsItems(it.clip().contents().items(), sb, dataId);
@@ -728,8 +727,8 @@ public final class Exporter {
      * A pattern fill in PostScript: the tile defined once as a procedure (its image data as an array of strings, since
      * one string holds at most 64 KB), then drawn once per tile position, clipped to the shape.
      */
-    private static void epsPattern(StringBuilder sb, String path, VectorDrawing.Tile t, Rectangle2D sb0, int[] dataId) {
-        Rectangle2D a = t.anchor(sb0);
+    private static void epsPattern(StringBuilder sb, String path, VectorDrawing.Tile t, Rectangle2D box, int[] dataId) {
+        Rectangle2D a = t.anchor(box);
         String proc = "/Tile" + (++dataId[0]);
         StringBuilder body = new StringBuilder();
         if (t.image() != null) {
@@ -741,8 +740,8 @@ public final class Exporter {
         // each copy is clipped to its own cell (tile art may reach beyond its region, as PDF and SVG patterns clip it)
         sb.append(proc).append(" {\n0 0 1 1 rectclip\n").append(body).append("} bind def\n");
         sb.append("gsave newpath\n").append(path).append(" newpath\n");   // path ends with its clip operator
-        int x0 = (int) Math.floor((sb0.getMinX() - a.getX()) / a.getWidth()), x1 = (int) Math.ceil((sb0.getMaxX() - a.getX()) / a.getWidth());
-        int y0 = (int) Math.floor((sb0.getMinY() - a.getY()) / a.getHeight()), y1 = (int) Math.ceil((sb0.getMaxY() - a.getY()) / a.getHeight());
+        int x0 = (int) Math.floor((box.getMinX() - a.getX()) / a.getWidth()), x1 = (int) Math.ceil((box.getMaxX() - a.getX()) / a.getWidth());
+        int y0 = (int) Math.floor((box.getMinY() - a.getY()) / a.getHeight()), y1 = (int) Math.ceil((box.getMaxY() - a.getY()) / a.getHeight());
         for (int j = y0; j < y1; j++)
             for (int i = x0; i < x1; i++) {
                 double x = a.getX() + i * a.getWidth(), y = a.getY() + j * a.getHeight();
@@ -761,16 +760,7 @@ public final class Exporter {
     private static String epsImageFromData(StringBuilder sb, BufferedImage img, int[] dataId) {
         int w = img.getWidth(), h = img.getHeight();
         int[] two = twoColours(img);
-        byte[] data;
-        if (two != null) data = bits(img);
-        else {
-            data = new byte[w * h * 3];
-            int[] row = new int[w];
-            for (int y = 0; y < h; y++) {
-                img.getRGB(0, y, w, 1, row, 0, w);
-                for (int x = 0, k = 3 * y * w; x < w; x++, k += 3) { data[k] = (byte) (row[x] >> 16); data[k + 1] = (byte) (row[x] >> 8); data[k + 2] = (byte) row[x]; }
-            }
-        }
+        byte[] data = two != null ? bits(img) : rgbBytes(img);
         String name = "D" + (++dataId[0]), idx = name + "i";
         sb.append("/").append(name).append(" [\n");
         for (int o = 0; o < data.length; o += 30000)
@@ -792,35 +782,10 @@ public final class Exporter {
         return ops.toString();
     }
 
-    /**
-     * A picture in PostScript: a 1-bit one as an imagemask per opaque colour (so transparent pixels stay transparent),
-     * any other as 8-bit RGB samples.  Data as hex.
-     */
-    private static void epsPicture(StringBuilder sb, VectorDrawing.Picture p) {
-        BufferedImage img = p.image();
-        int w = img.getWidth(), h = img.getHeight();
-        sb.append("gsave\n[").append(matrix(unitToModel(p))).append("] concat\n");
-        int[] two = twoColours(img);
-        if (two != null) {
-            String data = hexBytes(bits(img));
-            for (int bit = 0; bit < 2; bit++) {
-                if ((two[bit] >>> 24) == 0) continue;   // transparent
-                sb.append(rgb01(two[bit])).append(" setrgbcolor\n").append(w).append(' ').append(h).append(bit == 1 ? " true" : " false")
-                        .append(" [").append(w).append(" 0 0 ").append(-h).append(" 0 ").append(h).append("]\ncurrentfile /ASCIIHexDecode filter imagemask\n")
-                        .append(data).append(">\n");
-            }
-        } else {
-            byte[] rgb = new byte[w * h * 3];
-            int[] row = new int[w];
-            for (int y = 0; y < h; y++) {
-                img.getRGB(0, y, w, 1, row, 0, w);
-                for (int x = 0, k = 3 * y * w; x < w; x++, k += 3) { rgb[k] = (byte) (row[x] >> 16); rgb[k + 1] = (byte) (row[x] >> 8); rgb[k + 2] = (byte) row[x]; }
-            }
-            sb.append("/DeviceRGB setcolorspace\n<< /ImageType 1 /Width ").append(w).append(" /Height ").append(h)
-                    .append(" /BitsPerComponent 8 /Decode [0 1 0 1 0 1] /ImageMatrix [").append(w).append(" 0 0 ").append(-h).append(" 0 ").append(h)
-                    .append("] /DataSource currentfile /ASCIIHexDecode filter >> image\n").append(hexBytes(rgb)).append(">\n");
-        }
-        sb.append("grestore\n");
+    /** A picture in PostScript: its data defined first, then drawn by {@link #epsImageFromData} under its transform. */
+    private static void epsPicture(StringBuilder sb, VectorDrawing.Picture p, int[] dataId) {
+        String draw = epsImageFromData(sb, p.image(), dataId);
+        sb.append("gsave\n[").append(matrix(unitToModel(p))).append("] concat\n").append(draw).append("grestore\n");
     }
 
     static String eps(VectorDrawing v, int size) {

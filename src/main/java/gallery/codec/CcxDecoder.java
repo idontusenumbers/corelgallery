@@ -4,8 +4,10 @@ import gallery.drawing.VectorDrawing;
 
 import java.awt.BasicStroke;
 import java.awt.Color;
-import java.awt.geom.Path2D;
+import java.awt.Font;
 import java.awt.geom.AffineTransform;
+import java.awt.geom.Path2D;
+import java.awt.geom.PathIterator;
 import java.awt.geom.Rectangle2D;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
@@ -28,12 +30,12 @@ import java.util.zip.Inflater;
  * page chunk: 'page' u32 size, then instructions
  *   instruction: u16 size, s16 code, payload  (size 0xFFFF => u32 size follows, then s16 code)
  *     -9 BeginPage (bbox)   -67 PolyCurve   -111 JumpAbsolute (u32 file offset)
- *     (-11/-12 layer, -13/-14 group, -10 EndPage: ignored; text, -69 DrawImage: not drawn yet)
+ *     -69 DrawImage, -72/-73 text group, -85 SetCharStyle, -65 DrawChars  (-11/-12 layer, -13/-14 group: ignored)
  *   PolyCurve payload: u8 mask (1=fill, 2=outline)
  *     fill:    u16 type; 1 uniform = u16 colour, u16 screen; 2 fountain = 18 header bytes, u16 n, n x (u16 colour, u16 pos%)
  *              fountain header (as libcdr reads it): u16 type (0 linear, 1 radial, 2 conical, 3 square), u16 screen,
  *              u16 edge pad %, s16 angle (tenths of a degree), 2 bytes, s16 centre x %, s16 centre y % (of the box,
- *              y up), u16 steps, u16 blend mode (0 two-colour, 3 custom)
+ *              y up), u16 steps, u16 blend mode (0 two-colour, 1/2 rainbow, 3 custom)
  *     outline: u16 outline index
  *     u16 n, n x (s16 x, s16 y), n x u8 node type, 4 x s16 bbox   (record padded to even length)
  *     node type: bits 0xC0 = 00 move, 40 line, 80 cubic start (+ two 0xC0 points), 08 = closed subpath
@@ -69,6 +71,21 @@ public final class CcxDecoder {
         for (String t : TAGS)
             if (d[p] == t.charAt(0) && d[p + 1] == t.charAt(1) && d[p + 2] == t.charAt(2) && d[p + 3] == t.charAt(3)) return t;
         return new String(d, p, 4, java.nio.charset.StandardCharsets.ISO_8859_1);
+    }
+
+    /** Whether a 'proc' chunk (a procedure: a group of records, or a fill's tile art) starts at {@code p}. */
+    private static boolean isProc(byte[] d, int p) {
+        return p + 4 <= d.length && d[p] == 'p' && d[p + 1] == 'r' && d[p + 2] == 'o' && d[p + 3] == 'c';
+    }
+
+    /**
+     * A matrix at {@code q} (u16 type; if > 1, six little-endian doubles a, b, c, d, tx, ty: x' = a x + c y + tx,
+     * y' = b x + d y + ty), or the identity; null when truncated.
+     */
+    private static AffineTransform matrix(byte[] d, int q, int end) {
+        if (u16(d, q) <= 1) return new AffineTransform();
+        if (q + 50 > end) return null;
+        return new AffineTransform(dbl(d, q + 2), dbl(d, q + 10), dbl(d, q + 18), dbl(d, q + 26), dbl(d, q + 34), dbl(d, q + 42));
     }
 
     private static boolean isRiff(byte[] d, int len) {
@@ -186,6 +203,23 @@ public final class CcxDecoder {
 
     // ------------------------------------------------------------------ resource tables
 
+    /** The data rows of a text resource next to this class: blank lines and # comments left out; empty if missing. */
+    private static List<String> resourceRows(String name) {
+        List<String> rows = new ArrayList<>();
+        try (var in = CcxDecoder.class.getResourceAsStream(name)) {
+            if (in != null)
+                for (String line : new String(in.readAllBytes(), java.nio.charset.StandardCharsets.US_ASCII).split("\n"))
+                    if (!line.isBlank() && !line.startsWith("#")) rows.add(line.trim());
+        } catch (IOException e) {
+            rows.clear();
+        }
+        return rows;
+    }
+
+    private static int rgb(double r, double g, double b) {
+        return (int) Math.round(r) << 16 | (int) Math.round(g) << 8 | (int) Math.round(b);
+    }
+
     private static int[] pantones;
 
     /**
@@ -201,30 +235,20 @@ public final class CcxDecoder {
             if (number - d >= 0 && number - d < table.length && table[number - d] >= 0) { rgb = table[number - d]; break; }
             if (number + d < table.length && table[number + d] >= 0) { rgb = table[number + d]; break; }
         }
-        double a = Math.min(100, tint) / 100.0;
-        int r = (int) Math.round(255 * (1 - a) + (rgb >> 16 & 255) * a);
-        int g = (int) Math.round(255 * (1 - a) + (rgb >> 8 & 255) * a);
-        int b = (int) Math.round(255 * (1 - a) + (rgb & 255) * a);
-        return r << 16 | g << 8 | b;
+        return VectorDrawing.mix(0xFFFFFF, rgb, Math.min(100, tint) / 100.0);
     }
 
     /** Pantone number -> RGB, -1 where the table has none. */
     private static synchronized int[] pantoneTable() {
         if (pantones != null) return pantones;
-        List<Integer> rows = new ArrayList<>();
-        try (var in = CcxDecoder.class.getResourceAsStream("pantone.txt")) {
-            if (in != null)
-                for (String line : new String(in.readAllBytes(), java.nio.charset.StandardCharsets.US_ASCII).split("\n")) {
-                    if (line.isBlank() || line.startsWith("#")) continue;
-                    String[] f = line.trim().split(" ");
-                    int i = Integer.parseInt(f[0]);
-                    while (rows.size() <= i) rows.add(-1);
-                    rows.set(i, Integer.parseInt(f[1], 16));
-                }
-        } catch (IOException e) {
-            // no table: Pantone colours are grey at their tints
+        List<Integer> table = new ArrayList<>();   // without the resource: every Pantone colour grey at its tint
+        for (String row : resourceRows("pantone.txt")) {
+            String[] f = row.split(" ");
+            int number = Integer.parseInt(f[0]);
+            while (table.size() <= number) table.add(-1);
+            table.set(number, Integer.parseInt(f[1], 16));
         }
-        return pantones = rows.stream().mapToInt(Integer::intValue).toArray();
+        return pantones = table.stream().mapToInt(Integer::intValue).toArray();
     }
 
     /** How CMYK colours become RGB: two looks of Corel's own, which disagree (see STATUS.md, Colour models). */
@@ -245,18 +269,9 @@ public final class CcxDecoder {
 
     private static synchronized int[] corelCmykTable() {
         if (corelCmyk != null) return corelCmyk;
-        int[] t = new int[9 * 9 * 9 * 9];
-        int n = 0;
-        try (var in = CcxDecoder.class.getResourceAsStream("cmyk-coreldraw.txt")) {
-            if (in != null)
-                for (String line : new String(in.readAllBytes(), java.nio.charset.StandardCharsets.US_ASCII).split("\n")) {
-                    if (line.isBlank() || line.startsWith("#")) continue;
-                    for (String v : line.trim().split(" ")) if (n < t.length) t[n++] = Integer.parseInt(v, 16);
-                }
-        } catch (IOException e) {
-            n = 0;
-        }
-        return corelCmyk = n == t.length ? t : new int[0];
+        int[] t = resourceRows("cmyk-coreldraw.txt").stream().flatMap(r -> Arrays.stream(r.split(" ")))
+                .mapToInt(v -> Integer.parseInt(v, 16)).toArray();
+        return corelCmyk = t.length == 9 * 9 * 9 * 9 ? t : new int[0];
     }
 
     /** CorelDRAW's look: the grid interpolated multilinearly at (c, m, y, k), each 0..1; -1 without the table. */
@@ -286,7 +301,7 @@ public final class CcxDecoder {
             g += w * (rgb >> 8 & 255);
             b += w * (rgb & 255);
         }
-        return (int) Math.round(r) << 16 | (int) Math.round(g) << 8 | (int) Math.round(b);
+        return rgb(r, g, b);
     }
 
     /**
@@ -315,10 +330,8 @@ public final class CcxDecoder {
         if (h < 120) { r = (120 - h) / 60; g = h / 60; b = 0; }
         else if (h < 240) { r = 0; g = (240 - h) / 60; b = (h - 120) / 60; }
         else { r = (h - 240) / 60; g = 0; b = (360 - h) / 60; }
-        int rr = (int) Math.round(255 * (1 - s + s * Math.min(1, r)) * v);
-        int gg = (int) Math.round(255 * (1 - s + s * Math.min(1, g)) * v);
-        int bb = (int) Math.round(255 * (1 - s + s * Math.min(1, b)) * v);
-        return Math.min(255, rr) << 16 | Math.min(255, gg) << 8 | Math.min(255, bb);
+        return rgb(Math.min(255, 255 * (1 - s + s * Math.min(1, r)) * v), Math.min(255, 255 * (1 - s + s * Math.min(1, g)) * v),
+                Math.min(255, 255 * (1 - s + s * Math.min(1, b)) * v));
     }
 
     private static int cmyk(int c, int m, int y, int k, int max) {
@@ -329,10 +342,7 @@ public final class CcxDecoder {
             if (rgb >= 0) return rgb;
         }
         // Corel's own conversion adds the black instead of multiplying: R = 255 * (1 - C - K), verified against its exports
-        int r = (int) Math.round(255 * Math.max(0, 1 - cc - kk));
-        int g = (int) Math.round(255 * Math.max(0, 1 - mm - kk));
-        int b = (int) Math.round(255 * Math.max(0, 1 - yy - kk));
-        return r << 16 | g << 8 | b;
+        return rgb(255 * Math.max(0, 1 - cc - kk), 255 * Math.max(0, 1 - mm - kk), 255 * Math.max(0, 1 - yy - kk));
     }
 
     private static int[] colours(byte[] t, Chunk tc) throws IOException {
@@ -343,37 +353,28 @@ public final class CcxDecoder {
         // model 3 is CMYK 0..255, but a few files hold percentages under it (Tako: black outlines would be 39% grey);
         // only a value over 100 proves the 0..255 scale, so a file with none is read as percent
         boolean scale255 = false;
-        for (int i = 0, p = q; i < n && p + 6 <= end; i++) {
-            int md = t[p] & 0xff;
-            if (md == 3) for (int j = 0; j < 4; j++) scale255 |= (t[p + 2 + j] & 0xff) > 100;
-            p += 2 + (md == 5 ? 3 : 4);
-        }
+        for (int i = 0, p = q; i < n && p + 6 <= end; i++, p += 2 + colourSize(t[p] & 0xff))
+            if ((t[p] & 0xff) == 3) for (int j = 0; j < 4; j++) scale255 |= (t[p + 2 + j] & 0xff) > 100;
         for (int i = 0; i < n; i++) {
             if (q + 2 > end) throw new IOException("Truncated colour table");
             int model = t[q] & 0xff;
-            q += 2;                                     // model, palette
-            if (model == 5) {                            // RGB
-                if (q + 3 > end) throw new IOException("Truncated colour table");
-                out[i] = (t[q] & 0xff) << 16 | (t[q + 1] & 0xff) << 8 | (t[q + 2] & 0xff);
-                q += 3;
-            } else if (model == 1) {   // Pantone: u16 number, u16 tint (%)
-                if (q + 4 > end) throw new IOException("Truncated colour table");
-                out[i] = pantone(u16(t, q), u16(t, q + 2));
-                q += 4;
-            } else if (model == 6) {   // HSB: u16 hue (degrees), u8 saturation, u8 brightness
-                if (q + 4 > end) throw new IOException("Truncated colour table");
-                out[i] = hsb(u16(t, q), t[q + 2] & 0xff, t[q + 3] & 0xff);
-                q += 4;
-            } else {                                     // 2: CMYK percent; 3: CMYK 0..255
-                if (q + 4 > end) throw new IOException("Truncated colour table");
-                int c = t[q] & 0xff, m = t[q + 1] & 0xff, y = t[q + 2] & 0xff, k = t[q + 3] & 0xff;
-                out[i] = cmyk(c, m, y, k, model == 3 && scale255 ? 255 : 100);
-                q += 4;
-            }
+            q += 2;                                      // model, palette
+            if (q + colourSize(model) > end) throw new IOException("Truncated colour table");
+            out[i] = switch (model) {
+                case 5 -> (t[q] & 0xff) << 16 | (t[q + 1] & 0xff) << 8 | (t[q + 2] & 0xff);   // RGB
+                case 1 -> pantone(u16(t, q), u16(t, q + 2));                                   // u16 number, u16 tint (%)
+                case 6 -> hsb(u16(t, q), t[q + 2] & 0xff, t[q + 3] & 0xff);                    // u16 hue (degrees), u8 s, u8 b
+                default -> cmyk(t[q] & 0xff, t[q + 1] & 0xff, t[q + 2] & 0xff, t[q + 3] & 0xff,   // 2: percent; 3: 0..255
+                        model == 3 && scale255 ? 255 : 100);
+            };
+            q += colourSize(model);
         }
         if (colourProbe) for (int i = 0; i < n; i++) out[i] = COLOUR_PROBE | Math.min(i, 0xFFFFF);
         return out;
     }
+
+    /** A colour's value bytes after its model and palette bytes: 3 for RGB, else 4. */
+    private static int colourSize(int model) { return model == 5 ? 3 : 4; }
 
     /** The marker bit set on every colour while {@link #setColourProbe} is on; the low 20 bits are the 'rclr' index (0-based). */
     public static final int COLOUR_PROBE = 0x1000000;
@@ -386,14 +387,12 @@ public final class CcxDecoder {
      */
     public static void setColourProbe(boolean on) { colourProbe = on; }
 
-    private static int u16Or0(byte[] t, Chunk c) { return c == null || c.len() < 2 ? 0 : u16(t, c.dataOff()); }
-
     private static double dbl(byte[] d, int o) {
         return Double.longBitsToDouble(u32(d, o) | u32(d, o + 4) << 32);
     }
 
-    /** An arrowhead ('rarw'): its outline in arrow units (tip at the origin pointing along +x, y up), and how far the line stops short of the tip. */
-    private record Arrow(Path2D shape, java.util.BitSet closed, int pullback) {}
+    /** An arrowhead ('rarw'): its outline in arrow units (tip at the origin pointing along +x, y down), and how far the line stops short of the tip. */
+    private record Arrow(Path2D shape, BitSet closed, int pullback) {}
 
     /**
      * The outlines ('rotl', six u16 refs each, as libcdr reads them: line style, screen, colour, arrowheads, pen, dash),
@@ -409,7 +408,7 @@ public final class CcxDecoder {
         if (rotl == null || rotl.len() < 2) return new VectorDrawing.Pen[0];
         // line styles
         Chunk rott = tab.get("rott");
-        int nStyles = rott == null ? 0 : Math.min(u16Or0(t, rott), (rott.len() - 2) / 2);
+        int nStyles = rott == null || rott.len() < 2 ? 0 : Math.min(u16(t, rott.dataOff()), (rott.len() - 2) / 2);
         // dashes
         List<float[]> dashes = new ArrayList<>();
         Chunk rdot = tab.get("rdot");
@@ -495,24 +494,18 @@ public final class CcxDecoder {
         return out;
     }
 
-    /** An arrow's outline from its points and node types (as PolyCurve's, 0x08 closing a sub-path). */
+    /** An arrow's outline from its points and node types (as a PolyCurve's), y down; null when it has none. */
     private static Arrow arrow(byte[] t, int px, int k, int pullback) {
-        Path2D.Double p = new Path2D.Double(Path2D.WIND_NON_ZERO);
-        java.util.BitSet closed = new java.util.BitSet();
-        int tp = px + 4 * k, sub = -1;
-        for (int i = 0; i < k; ) {
-            int ty = t[tp + i] & 0xff, x = s16(t, px + 4 * i), y = s16(t, px + 4 * i + 2);
-            int kind = ty & 0xC0;
-            if (kind == 0) { p.moveTo(x, y); sub++; i++; }
-            else if (kind == 0xC0 && i + 2 < k) {
-                p.curveTo(x, y, s16(t, px + 4 * (i + 1)), s16(t, px + 4 * (i + 1) + 2), s16(t, px + 4 * (i + 2)), s16(t, px + 4 * (i + 2) + 2));
-                if ((t[tp + i + 2] & 8) != 0) { p.closePath(); closed.set(sub); }
-                i += 3;
-            } else {
-                p.lineTo(x, y);
-                if ((ty & 8) != 0) { p.closePath(); closed.set(sub); }
-                i++;
-            }
+        PathSink s = new PathSink();
+        emitPath(t, px, px + 4 * k, k, VectorDrawing.Fill.NONE, null, s);
+        if (s.items.isEmpty()) return null;
+        Path2D p = s.items.get(0).path();
+        BitSet closed = new BitSet();
+        int sub = -1;
+        for (PathIterator it = p.getPathIterator(null); !it.isDone(); it.next()) {
+            int ty = it.currentSegment(new double[6]);
+            if (ty == PathIterator.SEG_MOVETO) sub++;
+            else if (ty == PathIterator.SEG_CLOSE) closed.set(Math.max(0, sub));
         }
         return new Arrow(p, closed, pullback);
     }
@@ -585,7 +578,7 @@ public final class CcxDecoder {
 
     /** Finds a font by the name CorelDRAW stored ('rfnt') and its style; returns null when it has none. */
     public interface Fonts {
-        java.awt.Font find(String name, boolean bold, boolean italic);
+        Font find(String name, boolean bold, boolean italic);
     }
 
     private static volatile Fonts fonts = CcxDecoder::systemFont;
@@ -594,13 +587,13 @@ public final class CcxDecoder {
     public static void setFonts(Fonts f) { fonts = f == null ? CcxDecoder::systemFont : f; }
 
     /** A font installed on this computer with that family name, else Java's serif, monospaced or sans-serif. */
-    public static java.awt.Font systemFont(String name, boolean bold, boolean italic) {
-        int style = (bold ? java.awt.Font.BOLD : 0) | (italic ? java.awt.Font.ITALIC : 0);
+    public static Font systemFont(String name, boolean bold, boolean italic) {
+        int style = (bold ? Font.BOLD : 0) | (italic ? Font.ITALIC : 0);
         if (SystemFonts.FAMILIES.contains(name.toLowerCase(Locale.ROOT))) return new java.awt.Font(name, style, 1);
         String n = name.toLowerCase(Locale.ROOT);
-        String logical = n.contains("courier") || n.contains("mono") ? java.awt.Font.MONOSPACED
+        String logical = n.contains("courier") || n.contains("mono") ? Font.MONOSPACED
                 : n.contains("times") || n.contains("roman") || n.contains("serif") && !n.contains("sans") || n.contains("goudy")
-                  || n.contains("bookman") || n.contains("garamond") || n.contains("souvenir") ? java.awt.Font.SERIF : java.awt.Font.SANS_SERIF;
+                  || n.contains("bookman") || n.contains("garamond") || n.contains("souvenir") ? Font.SERIF : Font.SANS_SERIF;
         return new java.awt.Font(logical, style, 1);
     }
 
@@ -640,13 +633,13 @@ public final class CcxDecoder {
 
         /** The font table ('rfnt'), 1-based in SetCharStyle; fonts found for it, by index. */
         final List<FontRef> fontRefs = new ArrayList<>();
-        final Map<Integer, java.awt.Font> fontCache = new HashMap<>();
+        final Map<Integer, Font> fontCache = new HashMap<>();
 
-        java.awt.Font font(int index) {
+        Font font(int index) {
             return fontCache.computeIfAbsent(index, i -> {
                 if (i < 1 || i > fontRefs.size()) return systemFont("", false, false);
                 FontRef f = fontRefs.get(i - 1);
-                java.awt.Font found = null;
+                Font found = null;
                 try { found = fonts.find(f.name(), f.bold(), f.italic()); } catch (RuntimeException ignored) { }
                 return found != null ? found : systemFont(f.name(), f.bold(), f.italic());
             });
@@ -713,16 +706,26 @@ public final class CcxDecoder {
          * claimed so it is not also drawn in place.  Null when it cannot be found or holds nothing.
          */
         VectorDrawing container(int id, int depth) {
+            if (depth > 6) return null;
+            try {
+                PathSink inner = procArt(id, depth);
+                Rectangle2D u = inner == null ? null : inner.contentBounds();
+                return u == null ? null : new VectorDrawing(u, inner.items);
+            } catch (RuntimeException e) {
+                return null;
+            }
+        }
+
+        /** The shapes of procedure {@code id} ('ixpc'), claimed so it is not also drawn in place; null if not found. */
+        private PathSink procArt(int id, int depth) {
             int p = at(procs, id);
-            if (p < 0 || depth > 6 || page[p] != 'p' || page[p + 1] != 'r' || page[p + 2] != 'o' || page[p + 3] != 'c') return null;
+            if (p < 0 || !isProc(page, p)) return null;
             claimed.add(p);
-            PathSink inner = new PathSink();
+            PathSink art = new PathSink();
             tileArt++;
-            try { records(this, p + 8, (int) Math.min(plen, p + 8 + u32(page, p + 4)), inner, new Rectangle2D[2], depth + 1); }
-            catch (RuntimeException e) { return null; }
+            try { records(this, p + 8, (int) Math.min(plen, p + 8 + u32(page, p + 4)), art, new Rectangle2D[2], depth + 1); }
             finally { tileArt--; }
-            Rectangle2D u = inner.contentBounds();
-            return u == null ? null : new VectorDrawing(u, inner.items);
+            return art;
         }
 
         /**
@@ -737,15 +740,9 @@ public final class CcxDecoder {
                     return img == null ? null : new VectorDrawing.Tile(img, null, null, w, h, ox, oy);
                 }
                 if (type == 10) {
-                    int p = at(procs, id);
-                    if (p < 0 || src == null || src.getWidth() <= 0 || src.getHeight() <= 0
-                            || page[p] != 'p' || page[p + 1] != 'r' || page[p + 2] != 'o' || page[p + 3] != 'c') return null;
-                    claimed.add(p);
-                    PathSink art = new PathSink();
-                    tileArt++;
-                    try { records(this, p + 8, (int) Math.min(plen, p + 8 + u32(page, p + 4)), art, new Rectangle2D[2], depth + 1); }
-                    finally { tileArt--; }
-                    return art.items.isEmpty() ? null : new VectorDrawing.Tile(null, new VectorDrawing(src, art.items), src, w, h, ox, oy);
+                    if (src == null || src.getWidth() <= 0 || src.getHeight() <= 0) return null;
+                    PathSink art = procArt(id, depth);
+                    return art == null || art.items.isEmpty() ? null : new VectorDrawing.Tile(null, new VectorDrawing(src, art.items), src, w, h, ox, oy);
                 }
                 int p = at(files, id);
                 if (p < 0) return null;
@@ -763,7 +760,7 @@ public final class CcxDecoder {
         byte[] page = c.page;
         TextState text = null;   // inside a text group (BeginTextGroup .. EndTextGroup)
         while (p + 4 <= psz) {
-            if (page[p] == 'p' && page[p + 1] == 'r' && page[p + 2] == 'o' && page[p + 3] == 'c' && p + 8 <= psz) {
+            if (isProc(page, p) && p + 8 <= psz) {
                 long len = u32(page, p + 4);
                 int end = (int) Math.min(psz, p + 8 + len);
                 if (!c.claims(p, end)) {   // a pattern's tile is drawn by its fill, not here
@@ -806,7 +803,7 @@ public final class CcxDecoder {
                 // Corel's own previews show.
                 long target = u32(page, p + hdr) - c.base;
                 int q = p + size;
-                boolean overProc = q + 4 <= psz && page[q] == 'p' && page[q + 1] == 'r' && page[q + 2] == 'o' && page[q + 3] == 'c';
+                boolean overProc = q + 4 <= psz && isProc(page, q);
                 if (!overProc && target > q && target <= psz) { p = (int) target; continue; }
             }
             p += size;
@@ -819,41 +816,23 @@ public final class CcxDecoder {
 
     /**
      * -69 DrawImage: an embedded bitmap (as libcdr reads it).  Payload: rendering attributes (fill, outline: they colour
-     * 1-bit images), a box and a crop box (4 s16 each, CMX units, y up), a matrix (u16 type; if > 1, six little-endian
-     * doubles a, b, c, d, tx, ty: x' = a x + c y + tx, y' = b x + d y + ty), u16 image type, u16 image index.  The image
+     * 1-bit images), a box and a crop box (4 s16 each, CMX units, y up), a matrix, u16 image type, u16 image index.  The image
      * itself is the LIST 'imag' chunk that follows the record (after a JumpAbsolute that skips it).
      */
     private static void drawImage(Ctx c, int q, int end, int after, Sink sink) {
         byte[] d = c.page;
-        int psz = c.psz;
-        int[] cols = c.cols;
-        VectorDrawing.Pen[] outlinePens = c.pens;
-        if (q >= end) return;
-        int mask = d[q++] & 0xff;
-        if ((mask & 0xFC) != 0) return;
-        int fill = -1, pen = -1;   // -1: none
-        if ((mask & 1) != 0) {
-            if (q + 2 > end) return;
-            int ft = u16(d, q);
-            q += 2;
-            if (ft == 1) { if (q + 4 > end) return; fill = colour(cols, u16(d, q)); q += 4; }
-            else if (ft == 2) { if (q + 20 > end) return; q += 20 + 4 * u16(d, q + 18); }
-            else if (ft != 0) return;
-        }
-        if ((mask & 2) != 0) {
-            if (q + 2 > end) return;
-            int oi = u16(d, q);
-            q += 2;
-            if (oi >= 1 && oi <= outlinePens.length) pen = outlinePens[oi - 1].rgb() & 0xFFFFFF;
-        }
+        if (q >= end || (d[q] & 0xFC) != 0) return;               // fill and outline only
+        Attrs at = attributes(c, q, end, 0);
+        if (at == null || at.fill().kind() == VectorDrawing.Fill.Kind.PATTERN) return;
+        int fill = at.fill().kind() == VectorDrawing.Fill.Kind.SOLID ? at.fill().rgb() : -1;   // -1: none
+        int pen = at.pen() == null ? -1 : at.pen().rgb() & 0xFFFFFF;
+        q = at.next();
         if (q + 18 > end) return;
         int x0 = s16(d, q), y0 = s16(d, q + 2), x1 = s16(d, q + 4), y1 = s16(d, q + 6);
         q += 16;                                                  // box, then the crop box (unused, as in libcdr)
-        AffineTransform m = new AffineTransform();
-        if (u16(d, q) > 1) {
-            if (q + 50 > end) return;
-            m = new AffineTransform(dbl(d, q + 2), dbl(d, q + 10), dbl(d, q + 18), dbl(d, q + 26), dbl(d, q + 34), dbl(d, q + 42));
-        }
+        AffineTransform m = matrix(d, q, end);
+        if (m == null) return;
+        int psz = c.psz;
         int p = after;                                            // the image: LIST 'imag', maybe after a jump
         if (p + 4 <= psz && s16(d, p + 2) == -111) p += u16(d, p);
         BufferedImage img;
@@ -895,9 +874,7 @@ public final class CcxDecoder {
                     try { bm = javax.imageio.ImageIO.read(new java.io.ByteArrayInputStream(d, r, rEnd - r)); } catch (IOException e) { return null; }
                     if (bm == null || bm.getType() != BufferedImage.TYPE_BYTE_BINARY || bm.getColorModel().getPixelSize() != 1 || (fill < 0 && pen < 0)) return bm;
                     // a 1-bit tile takes the object's colours, from its bits (not the file's palette)
-                    int[] two = {pen < 0 ? 0xFF000000 : 0xFF000000 | pen, fill < 0 ? 0 : 0xFF000000 | fill};
-                    java.awt.image.IndexColorModel cm = new java.awt.image.IndexColorModel(1, 2, two, 0, true, -1, java.awt.image.DataBuffer.TYPE_BYTE);
-                    return new BufferedImage(cm, bm.getRaster(), false, null);
+                    return new BufferedImage(twoColours(fill, pen), bm.getRaster(), false, null);
                 }
                 if (r + 2 > rEnd || d[r] != 'R' || d[r + 1] != 'I' || r + 14 + 64 > rEnd) return null;
                 int h = r + 14;
@@ -918,9 +895,7 @@ public final class CcxDecoder {
                 int stride = (int) (size / ht);
                 BufferedImage img;
                 if (model == 6 || bpp == 1) {
-                    int[] two = {pen < 0 ? 0xFF000000 : 0xFF000000 | pen, fill < 0 ? 0 : 0xFF000000 | fill};
-                    java.awt.image.IndexColorModel cm = new java.awt.image.IndexColorModel(1, 2, two, 0, true, -1, java.awt.image.DataBuffer.TYPE_BYTE);
-                    img = new BufferedImage(w, ht, BufferedImage.TYPE_BYTE_BINARY, cm);
+                    img = new BufferedImage(w, ht, BufferedImage.TYPE_BYTE_BINARY, twoColours(fill, pen));
                     byte[] dst = ((java.awt.image.DataBufferByte) img.getRaster().getDataBuffer()).getData();
                     int rowBytes = (w + 7) / 8;
                     for (int y = 0; y < ht; y++)
@@ -954,11 +929,16 @@ public final class CcxDecoder {
         return null;
     }
 
+    /** A 1-bit image's colours from its object: clear bits the outline (black without one), set bits the fill (else clear). */
+    private static java.awt.image.IndexColorModel twoColours(int fill, int pen) {
+        int[] two = {pen < 0 ? 0xFF000000 : 0xFF000000 | pen, fill < 0 ? 0 : 0xFF000000 | fill};
+        return new java.awt.image.IndexColorModel(1, 2, two, 0, true, -1, java.awt.image.DataBuffer.TYPE_BYTE);
+    }
+
     private static Rectangle2D box(double xa, double ya, double xb, double yb) {
         return new Rectangle2D.Double(Math.min(xa, xb), Math.min(ya, yb), Math.abs(xb - xa), Math.abs(yb - ya));
     }
 
-    /** Sends one PolyCurve record to the sink, unless it is invisible or malformed. */
     /** A record's rendering attributes: its fill, outline, PowerClip contents (or null), and where its data continues. */
     private record Attrs(VectorDrawing.Fill fill, VectorDrawing.Pen pen, VectorDrawing contents, int next) {}
 
@@ -1098,10 +1078,9 @@ public final class CcxDecoder {
         return new Attrs(fill, pen, contents, q);
     }
 
+    /** Sends one PolyCurve record to the sink, unless it is invisible or malformed. */
     private static void polyCurve(Ctx c, int q, int end, Sink sink, int depth) {
         byte[] d = c.page;
-        int[] cols = c.cols;
-        VectorDrawing.Pen[] outlinePens = c.pens;
         Attrs at = attributes(c, q, end, depth);
         if (at == null) return;
         VectorDrawing.Fill fill = at.fill();
@@ -1118,8 +1097,7 @@ public final class CcxDecoder {
         // shapes split off a larger one, and the points' bounds include control points
         if (fill.isGradient() && tp + n + 8 <= end) {
             int x0 = s16(d, tp + n), y0 = s16(d, tp + n + 2), x1 = s16(d, tp + n + 4), y1 = s16(d, tp + n + 6);
-            if (x1 != x0 && y1 != y0)
-                fill = fill.withBox(new Rectangle2D.Double(Math.min(x0, x1), -Math.max(y0, y1), Math.abs(x1 - x0), Math.abs(y1 - y0)));
+            if (x1 != x0 && y1 != y0) fill = fill.withBox(box(x0, -y0, x1, -y1));
         }
         if (contents == null) {
             Arrow[] ar = pen == null ? null : c.arrows.get(pen);
@@ -1147,13 +1125,8 @@ public final class CcxDecoder {
     private static TextState textGroup(Ctx c, int q, int end, int depth) {
         Attrs at = attributes(c, q, end, depth);
         if (at == null || at.next() + 2 > end) return null;
-        int m = at.next();
-        AffineTransform t = new AffineTransform();
-        if (u16(c.page, m) > 1) {
-            if (m + 50 > end) return null;
-            t = new AffineTransform(dbl(c.page, m + 2), dbl(c.page, m + 10), dbl(c.page, m + 18), dbl(c.page, m + 26), dbl(c.page, m + 34), dbl(c.page, m + 42));
-        }
-        if (at.fill().kind() == VectorDrawing.Fill.Kind.NONE && at.pen() == null) return null;
+        AffineTransform t = matrix(c.page, at.next(), end);
+        if (t == null || at.fill().kind() == VectorDrawing.Fill.Kind.NONE && at.pen() == null) return null;
         return new TextState(at.fill(), at.pen(), t);
     }
 
@@ -1184,7 +1157,7 @@ public final class CcxDecoder {
             if (q + 2 > end || size <= 0) return;
             int n = u16(d, q);
             if (q + 2 + 6L * n > end) return;
-            java.awt.Font f = c.font(font).deriveFont((float) size);
+            Font f = c.font(font).deriveFont((float) size);
             java.awt.font.FontRenderContext frc = new java.awt.font.FontRenderContext(null, true, true);
             Path2D.Double all = new Path2D.Double(Path2D.WIND_NON_ZERO);
             for (int i = 0; i < n; i++) {
@@ -1221,15 +1194,15 @@ public final class CcxDecoder {
         Path2D.Double p = new Path2D.Double(windingRule);
         double[] c = new double[6];
         double x = 0, y = 0;
-        for (java.awt.geom.PathIterator it = s.getPathIterator(null); !it.isDone(); it.next()) {
+        for (PathIterator it = s.getPathIterator(null); !it.isDone(); it.next()) {
             switch (it.currentSegment(c)) {
-                case java.awt.geom.PathIterator.SEG_MOVETO -> { p.moveTo(c[0], c[1]); x = c[0]; y = c[1]; }
-                case java.awt.geom.PathIterator.SEG_LINETO -> { p.lineTo(c[0], c[1]); x = c[0]; y = c[1]; }
-                case java.awt.geom.PathIterator.SEG_QUADTO -> {
+                case PathIterator.SEG_MOVETO -> { p.moveTo(c[0], c[1]); x = c[0]; y = c[1]; }
+                case PathIterator.SEG_LINETO -> { p.lineTo(c[0], c[1]); x = c[0]; y = c[1]; }
+                case PathIterator.SEG_QUADTO -> {
                     p.curveTo(x + 2 * (c[0] - x) / 3, y + 2 * (c[1] - y) / 3, c[2] + 2 * (c[0] - c[2]) / 3, c[3] + 2 * (c[1] - c[3]) / 3, c[2], c[3]);
                     x = c[2]; y = c[3];
                 }
-                case java.awt.geom.PathIterator.SEG_CUBICTO -> { p.curveTo(c[0], c[1], c[2], c[3], c[4], c[5]); x = c[4]; y = c[5]; }
+                case PathIterator.SEG_CUBICTO -> { p.curveTo(c[0], c[1], c[2], c[3], c[4], c[5]); x = c[4]; y = c[5]; }
                 default -> p.closePath();
             }
         }
@@ -1237,17 +1210,17 @@ public final class CcxDecoder {
     }
 
     /**
-     * A shape whose outline has arrowheads: the line pulled back from each tip by the arrow's pullback, then the arrows
-     * at its ends, tip at the end, pointing on along the line.  Arrow units: 1000 is twice the line's width, at least
-     * 0.028 inch (libcdr's reading of CorelDRAW's exports).  Closed parts of an arrow are filled, open ones stroked,
-     * in the outline's colour.
+     * A shape whose outline has arrowheads at its open ends, pointing on along the line (where, see below).  Arrow
+     * units: 1000 is twice the line's width, at least 0.028 inch (libcdr's reading of CorelDRAW's exports).  Closed
+     * parts of an arrow are filled, open ones stroked, in the outline's colour.
      */
     private static void withArrows(byte[] d, int px, int tp, int n, VectorDrawing.Fill fill, VectorDrawing.Pen pen, Arrow[] ar, Sink sink) {
-        PathSink tmp = new PathSink();
-        emitPath(d, px, tp, n, fill, pen, tmp);
-        if (tmp.items.isEmpty()) return;
-        List<double[]> segs = segments(tmp.items.get(0).path());
-        if (segs.size() < 2) { sink.shape(tmp.items.get(0).path(), fill, pen); return; }
+        PathSink shape = new PathSink();
+        emitPath(d, px, tp, n, fill, pen, shape);
+        if (shape.items.isEmpty()) return;
+        Path2D whole = shape.items.get(0).path();
+        List<double[]> segs = segments(whole);
+        if (segs.size() < 2) { sink.shape(whole, fill, pen); return; }
         double w = pen.width() * (pen.nib() == null ? 1 : Math.sqrt(Math.abs(pen.nib().getDeterminant())));
         double k = 2 * Math.max(w, 14) / 1000;
         // CorelDRAW shortens the line by sliding each arrowed end node back along its direction, the arrow's tip at the
@@ -1256,9 +1229,9 @@ public final class CcxDecoder {
         // instead (checked against the Corel Gallery viewer's WMF exports of BPX, MASK01 and PUPPETS)
         double ps = ar[0] == null ? 0 : ar[0].pullback() * k, pe = ar[1] == null ? 0 : ar[1].pullback() * k;
         double[] es = ar[0] == null ? null : end(segs, true), ee = ar[1] == null ? null : end(segs, false);
-        if (es == null && ee == null) { sink.shape(tmp.items.get(0).path(), fill, pen); return; }
+        if (es == null && ee == null) { sink.shape(whole, fill, pen); return; }
         boolean shorten = (es == null || es[4] >= ps) && (ee == null || ee[4] >= pe)
-                && !(segs.size() == 2 && segs.get(1)[0] == java.awt.geom.PathIterator.SEG_LINETO && es != null && ee != null && es[4] < ps + pe);
+                && !(segs.size() == 2 && segs.get(1)[0] == PathIterator.SEG_LINETO && es != null && ee != null && es[4] < ps + pe);
         double[][] startTip = es == null ? null : tip(segs, true, es, ps, shorten), endTip = ee == null ? null : tip(segs, false, ee, pe, shorten);
         sink.shape(path(segs), fill, pen);
         VectorDrawing.Pen line = new VectorDrawing.Pen(pen.rgb(), pen.width(), false);
@@ -1270,7 +1243,7 @@ public final class CcxDecoder {
     private static List<double[]> segments(Path2D p) {
         List<double[]> out = new ArrayList<>();
         double[] c = new double[6];
-        for (java.awt.geom.PathIterator it = p.getPathIterator(null); !it.isDone(); it.next()) {
+        for (PathIterator it = p.getPathIterator(null); !it.isDone(); it.next()) {
             int ty = it.currentSegment(c);
             out.add(new double[]{ty, c[0], c[1], c[2], c[3], c[4], c[5]});
         }
@@ -1281,10 +1254,10 @@ public final class CcxDecoder {
         Path2D.Double p = new Path2D.Double(Path2D.WIND_EVEN_ODD);
         for (double[] s : segs)
             switch ((int) s[0]) {
-                case java.awt.geom.PathIterator.SEG_MOVETO -> p.moveTo(s[1], s[2]);
-                case java.awt.geom.PathIterator.SEG_LINETO -> p.lineTo(s[1], s[2]);
-                case java.awt.geom.PathIterator.SEG_CUBICTO -> p.curveTo(s[1], s[2], s[3], s[4], s[5], s[6]);
-                case java.awt.geom.PathIterator.SEG_QUADTO -> p.quadTo(s[1], s[2], s[3], s[4]);
+                case PathIterator.SEG_MOVETO -> p.moveTo(s[1], s[2]);
+                case PathIterator.SEG_LINETO -> p.lineTo(s[1], s[2]);
+                case PathIterator.SEG_CUBICTO -> p.curveTo(s[1], s[2], s[3], s[4], s[5], s[6]);
+                case PathIterator.SEG_QUADTO -> p.quadTo(s[1], s[2], s[3], s[4]);
                 default -> p.closePath();
             }
         return p;
@@ -1295,20 +1268,20 @@ public final class CcxDecoder {
      * can slide back along that direction (the distance to its neighbouring point); null for a closed path.
      */
     private static double[] end(List<double[]> segs, boolean start) {
-        if (segs.size() < 2 || segs.get(segs.size() - 1)[0] == java.awt.geom.PathIterator.SEG_CLOSE) return null;
+        if (segs.size() < 2 || segs.get(segs.size() - 1)[0] == PathIterator.SEG_CLOSE) return null;
         double ex, ey, px, py;
         if (start) {
             double[] m = segs.get(0), s = segs.get(1);
             ex = m[1]; ey = m[2]; px = s[1]; py = s[2];   // the first control point, or the line's end
-            if (s[0] == java.awt.geom.PathIterator.SEG_CUBICTO && px == ex && py == ey) { px = s[3]; py = s[4]; }
+            if (s[0] == PathIterator.SEG_CUBICTO && px == ex && py == ey) { px = s[3]; py = s[4]; }
         } else {
             double[] s = segs.get(segs.size() - 1), prev = segs.get(segs.size() - 2);
-            if (s[0] == java.awt.geom.PathIterator.SEG_CUBICTO) {
+            if (s[0] == PathIterator.SEG_CUBICTO) {
                 ex = s[5]; ey = s[6]; px = s[3]; py = s[4];
                 if (px == ex && py == ey) { px = s[1]; py = s[2]; }
-            } else if (s[0] == java.awt.geom.PathIterator.SEG_LINETO) {
+            } else if (s[0] == PathIterator.SEG_LINETO) {
                 ex = s[1]; ey = s[2];
-                boolean cubic = prev[0] == java.awt.geom.PathIterator.SEG_CUBICTO;
+                boolean cubic = prev[0] == PathIterator.SEG_CUBICTO;
                 px = cubic ? prev[5] : prev[1]; py = cubic ? prev[6] : prev[2];
             } else return null;
         }
@@ -1327,10 +1300,10 @@ public final class CcxDecoder {
         if (start) {
             double[] m = segs.get(0), s = segs.get(1);
             m[1] -= bx; m[2] -= by;
-            if (s[0] == java.awt.geom.PathIterator.SEG_CUBICTO) { s[1] -= bx; s[2] -= by; }
+            if (s[0] == PathIterator.SEG_CUBICTO) { s[1] -= bx; s[2] -= by; }
         } else {
             double[] s = segs.get(segs.size() - 1);
-            if (s[0] == java.awt.geom.PathIterator.SEG_CUBICTO) { s[5] -= bx; s[6] -= by; s[3] -= bx; s[4] -= by; }
+            if (s[0] == PathIterator.SEG_CUBICTO) { s[5] -= bx; s[6] -= by; s[3] -= bx; s[4] -= by; }
             else { s[1] -= bx; s[2] -= by; }
         }
         return new double[][]{{e[0], e[1]}, {ux, uy}};
@@ -1338,18 +1311,18 @@ public final class CcxDecoder {
 
     private static void placeArrow(Arrow a, double[][] tip, double k, VectorDrawing.Pen pen, VectorDrawing.Pen line, Sink sink) {
         AffineTransform t = new AffineTransform(tip[1][0], tip[1][1], -tip[1][1], tip[1][0], tip[0][0], tip[0][1]);   // +x along the line
-        t.scale(k, -k);                                                                                             // arrow units, y up
+        t.scale(k, k);                                                                                              // arrow units
         Path2D.Double fillPart = new Path2D.Double(Path2D.WIND_NON_ZERO), linePart = new Path2D.Double();
         int sub = -1;
         double[] c = new double[6];
-        for (java.awt.geom.PathIterator it = a.shape().getPathIterator(t); !it.isDone(); it.next()) {
+        for (PathIterator it = a.shape().getPathIterator(t); !it.isDone(); it.next()) {
             int ty = it.currentSegment(c);
-            if (ty == java.awt.geom.PathIterator.SEG_MOVETO) sub++;
+            if (ty == PathIterator.SEG_MOVETO) sub++;
             Path2D.Double into = a.closed().get(sub) ? fillPart : linePart;
             switch (ty) {
-                case java.awt.geom.PathIterator.SEG_MOVETO -> into.moveTo(c[0], c[1]);
-                case java.awt.geom.PathIterator.SEG_LINETO -> into.lineTo(c[0], c[1]);
-                case java.awt.geom.PathIterator.SEG_CUBICTO -> into.curveTo(c[0], c[1], c[2], c[3], c[4], c[5]);
+                case PathIterator.SEG_MOVETO -> into.moveTo(c[0], c[1]);
+                case PathIterator.SEG_LINETO -> into.lineTo(c[0], c[1]);
+                case PathIterator.SEG_CUBICTO -> into.curveTo(c[0], c[1], c[2], c[3], c[4], c[5]);
                 default -> into.closePath();
             }
         }

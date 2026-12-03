@@ -35,9 +35,6 @@ public final class VectorDrawing implements Drawing {
         public Fill(Kind kind, int rgb, double angleDeg, List<Stop> stops, double pad, double centreX, double centreY) {
             this(kind, rgb, angleDeg, stops, pad, centreX, centreY, null, 1, null);
         }
-        public Fill(Kind kind, int rgb, double angleDeg, List<Stop> stops, double pad, double centreX, double centreY, Tile tile) {
-            this(kind, rgb, angleDeg, stops, pad, centreX, centreY, tile, 1, null);
-        }
         /**
          * This fill drawn {@code opacity} opaque (0..1), as CorelDRAW's transparency lens draws a shape.  Honoured for solid
          * fills, the only kind lenses use on the discs.
@@ -51,7 +48,7 @@ public final class VectorDrawing implements Drawing {
          * split off a larger one (text broken into letters keeps the whole text's box: COLOPHN3's rainbow letters).
          */
         public Rectangle2D boxFor(java.awt.Shape shape) { return box != null ? box : shape.getBounds2D(); }
-        public static Fill pattern(Tile tile) { return new Fill(Kind.PATTERN, tile.averageRgb(), 0, List.of(), 0, 0.5, 0.5, tile); }
+        public static Fill pattern(Tile tile) { return new Fill(Kind.PATTERN, tile.averageRgb(), 0, List.of(), 0, 0.5, 0.5, tile, 1, null); }
         public boolean isGradient() { return kind == Kind.LINEAR || kind == Kind.RADIAL || kind == Kind.CONICAL || kind == Kind.SQUARE; }
         /** Gradients no output format has, written as bands of flat colour (see {@link VectorDrawing#bandRegion}). */
         public boolean isBanded() { return kind == Kind.CONICAL || kind == Kind.SQUARE; }
@@ -119,7 +116,6 @@ public final class VectorDrawing implements Drawing {
          */
         public static final float MITER_LIMIT = (float) (1 / Math.sin(Math.toRadians(2.75)));
 
-        public Pen(int rgb, double width) { this(rgb, width, false); }
         public Pen(int rgb, double width, boolean behind) {
             this(rgb, width, behind, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND, null, null);
         }
@@ -127,11 +123,6 @@ public final class VectorDrawing implements Drawing {
         /** A calligraphic pen: its nib is not round (see {@link #nib}). */
         public boolean calligraphic() { return nib != null; }
 
-        /**
-         * The Java2D stroke: {@code width} (at least {@code minWidth}) with this pen's caps, joins and dashes ({@code dash}
-         * in multiples of the width, as CorelDRAW stores them).  A calligraphic pen strokes in its nib's space: the
-         * outline of a round pen of that width, mapped by {@code nib}, is the outline the nib sweeps.
-         */
         /** Dash and gap lengths in drawing units for a line {@code w} wide (an even count), or null for a solid line. */
         public float[] dashArray(double w) {
             if (dash == null || dash.length == 0) return null;
@@ -140,6 +131,11 @@ public final class VectorDrawing implements Drawing {
             return d;
         }
 
+        /**
+         * The Java2D stroke: {@code width} (at least {@code minWidth}) with this pen's caps, joins and dashes ({@code dash}
+         * in multiples of the width, as CorelDRAW stores them).  A calligraphic pen strokes in its nib's space: the
+         * outline of a round pen of that width, mapped by {@code nib}, is the outline the nib sweeps.
+         */
         public Stroke stroke(double minWidth) {
             float w = (float) Math.max(width, minWidth);
             float[] d = dashArray(w);
@@ -162,10 +158,12 @@ public final class VectorDrawing implements Drawing {
      * covering 0..width x 0..height) into drawing coordinates.  Pixels may be transparent.
      */
     public record Picture(java.awt.image.BufferedImage image, AffineTransform toModel) {
-        /** The area the picture covers, in drawing coordinates. */
-        public Rectangle2D bounds() {
-            return toModel.createTransformedShape(new Rectangle2D.Double(0, 0, image.getWidth(), image.getHeight())).getBounds2D();
+        /** The outline of the area the picture covers, in drawing coordinates. */
+        public Path2D outline() {
+            return new Path2D.Double(toModel.createTransformedShape(new Rectangle2D.Double(0, 0, image.getWidth(), image.getHeight())));
         }
+
+        public Rectangle2D bounds() { return outline().getBounds2D(); }
 
         public void draw(Graphics2D g) { g.drawImage(image, toModel, null); }
     }
@@ -190,10 +188,7 @@ public final class VectorDrawing implements Drawing {
     public record Item(Path2D path, Fill fill, Pen pen, Picture picture, Clip clip) {
         public Item(Path2D path, Fill fill, Pen pen) { this(path, fill, pen, null, null); }
 
-        public static Item of(Picture p) {
-            return new Item(new Path2D.Double(p.toModel.createTransformedShape(
-                    new Rectangle2D.Double(0, 0, p.image.getWidth(), p.image.getHeight()))), Fill.NONE, null, p, null);
-        }
+        public static Item of(Picture p) { return new Item(p.outline(), Fill.NONE, null, p, null); }
 
         public static Item of(Clip c) { return new Item(c.path(), Fill.NONE, null, null, c); }
     }
@@ -271,7 +266,7 @@ public final class VectorDrawing implements Drawing {
      * centre, shrunk by the edge pad at both ends as radial fills are.  Of the sizes tried against Corel's previews this
      * fits best (30 files: 11.67 vs 11.76 for the radial fill's farthest-corner distance, 11.72 drawn radial).
      */
-    public static double squareRadius(Fill f, Rectangle2D b) {
+    private static double squareRadius(Fill f, Rectangle2D b) {
         double[] c = centre(f, b);
         double r = 0;
         for (double[] k : new double[][]{{b.getMinX(), b.getMinY()}, {b.getMaxX(), b.getMinY()}, {b.getMinX(), b.getMaxY()}, {b.getMaxX(), b.getMaxY()}}) {
@@ -282,7 +277,7 @@ public final class VectorDrawing implements Drawing {
     }
 
     /** Square fill: the blend position at (x, y): 1 at the centre, 0 at the square of half-size {@code r}. */
-    public static double squarePos(Fill f, double[] c, double r, double x, double y) {
+    private static double squarePos(Fill f, double[] c, double r, double x, double y) {
         double[] u = squareAxes(f, c, x, y);
         return 1 - Math.max(Math.abs(u[0]), Math.abs(u[1])) / r;
     }
@@ -356,7 +351,7 @@ public final class VectorDrawing implements Drawing {
      * The region of a conical fill whose blend position is at least {@code pos}: a wedge around the fill's angle,
      * reaching {@code radius} from the centre (so make it reach past the shape).  Null when empty.
      */
-    public static Path2D conicalWedge(Fill f, Rectangle2D b, double pos, double radius) {
+    private static Path2D conicalWedge(Fill f, Rectangle2D b, double pos, double radius) {
         double half = 180 * (1 - pos);                          // half the wedge's angle
         if (half <= 0) return null;
         double[] c = centre(f, b);
@@ -404,6 +399,15 @@ public final class VectorDrawing implements Drawing {
         if (st.size() < 2 || b.getWidth() < 1e-6 && b.getHeight() < 1e-6) {
             return color(st.isEmpty() ? f.rgb() : st.get(0).rgb());
         }
+        if (f.kind() == Fill.Kind.CONICAL) {
+            double[] c = centre(f, b);
+            return new PositionPaint(st, (x, y) -> conicalPos(f, Math.toDegrees(Math.atan2(-(y - c[1]), x - c[0]))));
+        }
+        if (f.kind() == Fill.Kind.SQUARE) {
+            double[] c = centre(f, b);
+            double r = squareRadius(f, b);
+            return new PositionPaint(st, (x, y) -> squarePos(f, c, r, x, y));
+        }
         // Java2D wants fractions to start at 0 and end at 1
         List<Stop> s = new ArrayList<>(st);
         if (s.get(0).pos() > 0) s.add(0, new Stop(0, s.get(0).rgb()));
@@ -413,15 +417,6 @@ public final class VectorDrawing implements Drawing {
         for (int i = 0; i < fr.length; i++) { fr[i] = (float) s.get(i).pos(); cl[i] = color(s.get(i).rgb()); }
         for (int i = 1; i < fr.length; i++) if (fr[i] <= fr[i - 1]) fr[i] = Math.min(1f, fr[i - 1] + 1e-4f);
         try {
-            if (f.kind() == Fill.Kind.CONICAL) {
-                double[] c = centre(f, b);
-                return new PositionPaint(st, (x, y) -> conicalPos(f, Math.toDegrees(Math.atan2(-(y - c[1]), x - c[0]))));
-            }
-            if (f.kind() == Fill.Kind.SQUARE) {
-                double[] c = centre(f, b);
-                double r = squareRadius(f, b);
-                return new PositionPaint(st, (x, y) -> squarePos(f, c, r, x, y));
-            }
             if (f.kind() == Fill.Kind.RADIAL) {
                 double[] c = radialCircle(f, b);
                 // Corel's first stop is the outer edge for radial fills; Java2D's is the centre
@@ -438,20 +433,17 @@ public final class VectorDrawing implements Drawing {
         }
     }
 
-    /** Screen rendering: hairlines are kept at least ~0.8 device pixels wide so thin outlines stay visible. */
-    @Override public void draw(Graphics2D g) { render(g, 0.8); }
+    /** Lines are drawn at least this many device pixels wide, so thin outlines stay visible. */
+    public static final double MIN_LINE_PX = 0.8;
 
-    /** Exact rendering with no minimum line width. */
-    public void drawExact(Graphics2D g) { render(g, 0); }
-
-    private static void stroke(Graphics2D g, Item it, double scale, double minDevicePx) {
+    private static void stroke(Graphics2D g, Item it, double scale) {
         if (it.pen() == null) return;
         g.setPaint(color(it.pen().rgb()));
-        g.setStroke(it.pen().stroke(minDevicePx / scale));
+        g.setStroke(it.pen().stroke(MIN_LINE_PX / scale));
         g.draw(it.path());
     }
 
-    private void render(Graphics2D g, double minDevicePx) {
+    @Override public void draw(Graphics2D g) {
         AffineTransform t = g.getTransform();
         double scale = Math.sqrt(Math.abs(t.getDeterminant()));
         if (scale <= 0) scale = 1;
@@ -461,13 +453,13 @@ public final class VectorDrawing implements Drawing {
             if (it.picture() != null) { it.picture().draw(g); continue; }
             if (it.clip() != null) { it.clip().draw(g); continue; }
             boolean behind = it.pen() != null && it.pen().behind();
-            if (behind) stroke(g, it, scale, minDevicePx);
+            if (behind) stroke(g, it, scale);
             if (it.fill().kind() != Fill.Kind.NONE) {
                 Rectangle2D pb = it.fill().boxFor(it.path());
                 g.setPaint(paint(it.fill(), pb));
                 g.fill(it.path());
             }
-            if (!behind) stroke(g, it, scale, minDevicePx);
+            if (!behind) stroke(g, it, scale);
         }
         g.setPaint(oldPaint);
         g.setStroke(oldStroke);

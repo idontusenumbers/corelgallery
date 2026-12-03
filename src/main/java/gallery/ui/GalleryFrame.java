@@ -166,12 +166,7 @@ public final class GalleryFrame extends JFrame {
                 return new Dimension(super.getPreferredSize().width, Math.min(h, (card.getHeight() - ci.top - ci.bottom) / 2));
             }
         };
-        info.getDocument().addDocumentListener(new javax.swing.event.DocumentListener() {
-            void changed() { card.revalidate(); card.repaint(); }
-            public void insertUpdate(javax.swing.event.DocumentEvent e) { changed(); }
-            public void removeUpdate(javax.swing.event.DocumentEvent e) { changed(); }
-            public void changedUpdate(javax.swing.event.DocumentEvent e) { changed(); }
-        });
+        onEdit(info.getDocument(), () -> { card.revalidate(); card.repaint(); });
         infoScroll.setBorder(null);
         card.add(infoScroll, BorderLayout.SOUTH);
         right.add(card, BorderLayout.CENTER);
@@ -260,12 +255,7 @@ public final class GalleryFrame extends JFrame {
 
         searchTimer = new Timer(250, e -> runSearch());
         searchTimer.setRepeats(false);
-        searchField.getDocument().addDocumentListener(new javax.swing.event.DocumentListener() {
-            public void insertUpdate(javax.swing.event.DocumentEvent e) { changed(); }
-            public void removeUpdate(javax.swing.event.DocumentEvent e) { changed(); }
-            public void changedUpdate(javax.swing.event.DocumentEvent e) { changed(); }
-            void changed() { searchTimer.restart(); clearBtn.setEnabled(!searchField.getText().isEmpty()); }
-        });
+        onEdit(searchField.getDocument(), () -> { searchTimer.restart(); clearBtn.setEnabled(!searchField.getText().isEmpty()); });
         clearBtn.setEnabled(false);
         clearBtn.setToolTipText("Clear the search (Esc)");
         clearBtn.setFocusable(false);
@@ -289,6 +279,15 @@ public final class GalleryFrame extends JFrame {
             runSearch();
             startDuplicateScan();
         }
+    }
+
+    /** Runs {@code r} after every change to {@code doc}. */
+    private static void onEdit(javax.swing.text.Document doc, Runnable r) {
+        doc.addDocumentListener(new javax.swing.event.DocumentListener() {
+            public void insertUpdate(javax.swing.event.DocumentEvent e) { r.run(); }
+            public void removeUpdate(javax.swing.event.DocumentEvent e) { r.run(); }
+            public void changedUpdate(javax.swing.event.DocumentEvent e) { r.run(); }
+        });
     }
 
     private boolean hidingDupes() { return dupBox.isSelected() && catalog.duplicatesReady(); }
@@ -600,8 +599,7 @@ public final class GalleryFrame extends JFrame {
                     }
                 }
                 catch (Exception e) {
-                    Throwable c = e.getCause() != null ? e.getCause() : e;
-                    preview.set(null, "Cannot display: " + c.getMessage());
+                    preview.set(null, "Cannot display: " + reason(e));
                 }
             }
         }.execute();
@@ -660,7 +658,7 @@ public final class GalleryFrame extends JFrame {
             protected void process(List<String> l) { for (String s : l) log.append(s + "\n"); }
             protected void done() {
                 dlg.dispose();
-                try { get(); } catch (Exception e) { JOptionPane.showMessageDialog(GalleryFrame.this, e.getCause() != null ? e.getCause().getMessage() : e.getMessage()); }
+                try { get(); } catch (Exception e) { JOptionPane.showMessageDialog(GalleryFrame.this, reason(e)); }
                 rebuildTree();
                 runSearch();
                 startDuplicateScan();
@@ -753,8 +751,7 @@ public final class GalleryFrame extends JFrame {
                     Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new ImageSelection(img), null);
                     status.setText("Copied " + catalog.displayName(it) + " to the clipboard (" + img.getWidth() + " × " + img.getHeight() + ")");
                 } catch (Exception e) {
-                    Throwable c = e.getCause() != null ? e.getCause() : e;
-                    JOptionPane.showMessageDialog(GalleryFrame.this, c.getMessage(), "Copy failed", JOptionPane.ERROR_MESSAGE);
+                    JOptionPane.showMessageDialog(GalleryFrame.this, reason(e), "Copy failed", JOptionPane.ERROR_MESSAGE);
                 }
             }
         }.execute();
@@ -821,6 +818,12 @@ public final class GalleryFrame extends JFrame {
 
     private void doExport() { doExport((Exporter.Format) formatBox.getSelectedItem()); }
 
+    /** What went wrong in a background task: the cause's message (SwingWorker.get wraps it). */
+    private static String reason(Exception e) {
+        Throwable c = e.getCause() != null ? e.getCause() : e;
+        return c.getMessage();
+    }
+
     /** True when {@code f} is the first format of its group in the list ({@code prev} = the one before it, or null). */
     private static boolean startsGroup(Exporter.Format f, Exporter.Format prev) {
         return prev == null || !java.util.Objects.equals(f.group(), prev.group());
@@ -829,7 +832,7 @@ public final class GalleryFrame extends JFrame {
     private void doExport(Exporter.Format f) {
         ClipartItem it = grid.getSelectedValue();
         if (it == null) return;
-        int size = f.physical() ? 576 : 1024;
+        int size = f.defaultSize();
         if (f == Exporter.Format.PNG) {
             JSpinner sp = new JSpinner(new SpinnerNumberModel(pngSize, 16, 16384, 64));
             JPanel p = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 4));
@@ -841,9 +844,8 @@ public final class GalleryFrame extends JFrame {
             size = pngSize = (Integer) sp.getValue();
         }
         final int exportSize = size;
-        String ext = f == Exporter.Format.ORIGINAL ? it.ext() : f.ext;
         JFileChooser fc = new JFileChooser();
-        fc.setSelectedFile(new File(catalog.exportName(it) + "." + ext));
+        fc.setSelectedFile(new File(catalog.exportName(it) + "." + f.extFor(it)));
         if (fc.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) return;
         Path out = fc.getSelectedFile().toPath();
         new SwingWorker<Void, Void>() {
@@ -851,8 +853,7 @@ public final class GalleryFrame extends JFrame {
             protected void done() {
                 try { get(); status.setText("Saved " + out); }
                 catch (Exception e) {
-                    Throwable c = e.getCause() != null ? e.getCause() : e;
-                    JOptionPane.showMessageDialog(GalleryFrame.this, c.getMessage(), "Export failed", JOptionPane.ERROR_MESSAGE);
+                    JOptionPane.showMessageDialog(GalleryFrame.this, reason(e), "Export failed", JOptionPane.ERROR_MESSAGE);
                 }
             }
         }.execute();
@@ -973,8 +974,7 @@ public final class GalleryFrame extends JFrame {
                         animator.start(drawing, () -> { cached = null; repaint(); });
                     }
                     catch (Exception e) {
-                        Throwable c = e.getCause() != null ? e.getCause() : e;
-                        message = "Cannot display: " + c.getMessage();
+                        message = "Cannot display: " + reason(e);
                     }
                     repaint();
                 }
@@ -1067,16 +1067,9 @@ public final class GalleryFrame extends JFrame {
         try {
             g.setColor(Color.WHITE);
             g.fillRect(0, 0, w, h);
-            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-            g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
-            g.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE);
             Rectangle2D b = d.bounds();
             double pad = d.asVector() != null ? Math.min(w, h) * 0.03 : 0;
-            double sc = Math.min((w - 2 * pad) / Math.max(b.getWidth(), 1e-9), (h - 2 * pad) / Math.max(b.getHeight(), 1e-9));
-            g.translate(w / 2.0, h / 2.0);
-            g.scale(sc, sc);
-            g.translate(-b.getCenterX(), -b.getCenterY());
-            d.draw(g);
+            d.drawCentred(g, w, h, Math.min((w - 2 * pad) / Math.max(b.getWidth(), 1e-9), (h - 2 * pad) / Math.max(b.getHeight(), 1e-9)));
         } finally { g.dispose(); }
         return img;
     }
@@ -1136,9 +1129,10 @@ public final class GalleryFrame extends JFrame {
             try {
                 Path dir = Files.createTempDirectory("clipart");
                 dir.toFile().deleteOnExit();
-                boolean vec = it.isVector(), gif = it.ext().equals("gif");   // GIFs go as the original, so animations survive
-                Path out = dir.resolve(catalog.exportName(it) + (gif ? ".gif" : vec ? ".svg" : ".png"));
-                Exporter.exportItem(catalog, it, gif ? Exporter.Format.ORIGINAL : vec ? Exporter.Format.SVG : Exporter.Format.PNG, out, 1024);
+                // GIFs go as the original, so animations survive
+                Exporter.Format f = it.ext().equals("gif") ? Exporter.Format.ORIGINAL : it.isVector() ? Exporter.Format.SVG : Exporter.Format.PNG;
+                Path out = dir.resolve(catalog.exportName(it) + "." + f.extFor(it));
+                Exporter.exportItem(catalog, it, f, out, f.defaultSize());
                 out.toFile().deleteOnExit();
                 List<File> files = List.of(out.toFile());
                 return new Transferable() {

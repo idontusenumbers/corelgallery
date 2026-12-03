@@ -354,9 +354,7 @@ public final class ThumbnailCache {
         BufferedImage img = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB_PRE);
         Graphics2D g = img.createGraphics();
         try {
-            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-            g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
-            g.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE);
+            Drawing.smooth(g);
             g.scale(w / Math.max(b.getWidth(), 1e-9), h / Math.max(b.getHeight(), 1e-9));
             g.translate(-b.getX(), -b.getY());
             d.draw(g);
@@ -408,8 +406,6 @@ public final class ThumbnailCache {
                 g.drawLine(size - m, m, m, size - m);
                 return;
             }
-            g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
-            g.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE);
             Rectangle2D b = d.bounds();
             int fit = target(size, scale);
             double s = Math.min(fit / Math.max(b.getWidth(), 1e-9), fit / Math.max(b.getHeight(), 1e-9));
@@ -417,10 +413,7 @@ public final class ThumbnailCache {
                 g.drawImage(bm.img(), (size - bm.img().getWidth()) / 2, (size - bm.img().getHeight()) / 2, null);
                 return;
             }
-            g.translate(size / 2.0, size / 2.0);
-            g.scale(s, s);
-            g.translate(-b.getCenterX(), -b.getCenterY());
-            d.draw(g);
+            d.drawCentred(g, size, size, s);
         } finally { g.dispose(); }
     }
 }

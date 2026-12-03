@@ -2,6 +2,7 @@ package gallery.export;
 
 import gallery.drawing.VectorDrawing;
 
+import java.awt.BasicStroke;
 import java.awt.Shape;
 import java.awt.geom.AffineTransform;
 import java.awt.geom.Area;
@@ -25,8 +26,8 @@ import java.util.List;
  *     Bands are drawn in order, each covering the shape from where it starts to the far end of the gradient (a
  *     half-plane for linear, a disc for radial), so each is painted over the one before.  Abutting bands would let
  *     the background show through the seams in anti-aliasing viewers; overlapping ones cannot.</li>
- * <li>Fills use the even-odd rule, as everywhere else; outlines have round joins and caps, and are drawn before or
- *     after the fill as the drawing says.</li>
+ * <li>Fills use the even-odd rule (text non-zero), as everywhere else; outlines are pens with their caps and joins
+ *     (dashed and calligraphic ones are drawn as the area they cover), before or after the fill as the drawing says.</li>
  * </ul>
  */
 final class WmfWriter {
@@ -91,11 +92,8 @@ final class WmfWriter {
             if (behind) stroke(path, it.path(), pen, t, s);
             if (f.kind() != VectorDrawing.Fill.Kind.NONE) {
                 List<VectorDrawing.Stop> st = VectorDrawing.normalizedStops(f);
-                if (f.isGradient() && st.size() >= 2) {
-                    gradient(path, f, st, f.boxFor(it.path()), t);
-                } else {
-                    fill(path, f.kind() == VectorDrawing.Fill.Kind.SOLID ? Exporter.opaqueColour(f) : st.isEmpty() ? f.rgb() : st.get(0).rgb());
-                }
+                if (f.isGradient() && st.size() >= 2) gradient(path, f, st, f.boxFor(it.path()), t);
+                else fill(path, Exporter.opaqueColour(f));
             }
             if (!behind) stroke(path, it.path(), pen, t, s);
         }
@@ -127,7 +125,7 @@ final class WmfWriter {
     private void fill(Shape shape, int rgb) throws IOException {
         // text is non-zero (glyph contours overlap); everything else, and every Area (already resolved), even-odd
         int mode = shape instanceof Path2D p && p.getWindingRule() == Path2D.WIND_NON_ZERO ? 2 : 1;
-        if (mode != fillMode && !(clip != null)) { rec(0x0106, mode); fillMode = mode; }
+        if (mode != fillMode && clip == null) { rec(0x0106, mode); fillMode = mode; }
         if (clip != null) {   // inside a PowerClip
             Area a = new Area(shape);
             a.intersect(clip);
@@ -162,8 +160,8 @@ final class WmfWriter {
             return;
         }
         int style = PS_SOLID
-                | switch (pen.cap()) { case java.awt.BasicStroke.CAP_SQUARE -> PS_ENDCAP_SQUARE; case java.awt.BasicStroke.CAP_BUTT -> PS_ENDCAP_FLAT; default -> 0; }
-                | switch (pen.join()) { case java.awt.BasicStroke.JOIN_BEVEL -> PS_JOIN_BEVEL; case java.awt.BasicStroke.JOIN_MITER -> PS_JOIN_MITER; default -> 0; };
+                | switch (pen.cap()) { case BasicStroke.CAP_SQUARE -> PS_ENDCAP_SQUARE; case BasicStroke.CAP_BUTT -> PS_ENDCAP_FLAT; default -> 0; }
+                | switch (pen.join()) { case BasicStroke.JOIN_BEVEL -> PS_JOIN_BEVEL; case BasicStroke.JOIN_MITER -> PS_JOIN_MITER; default -> 0; };
         usePen(style, (int) Math.max(1, Math.min(32767, Math.round(pen.width() * s))), pen.rgb());
         for (int[] p : polygons(shape, false)) {
             // POLYLINE holds at most 65535 points: split long lines, sharing a point so they join up
@@ -185,15 +183,10 @@ final class WmfWriter {
         if (clip != null) area.intersect(clip);
         if (area.isEmpty()) return;
         if (f.isBanded()) {   // wedges, each over the ones before
-            double[] c = VectorDrawing.centre(f, modelBounds);
-            double reach = 1 + Math.max(1, Math.hypot(Math.max(c[0] - modelBounds.getMinX(), modelBounds.getMaxX() - c[0]),
-                    Math.max(c[1] - modelBounds.getMinY(), modelBounds.getMaxY() - c[1])));
-            for (VectorDrawing.Band band : VectorDrawing.bands(st, 1e-3)) {
-                Path2D w = VectorDrawing.bandRegion(f, modelBounds, Math.max(0, band.pos()), reach);
-                if (w == null) continue;
-                Area region = new Area(t.createTransformedShape(w));
+            for (Exporter.Wedge w : Exporter.bandShapes(f, modelBounds)) {
+                Area region = new Area(t.createTransformedShape(w.path()));
                 region.intersect(area);
-                if (!region.isEmpty()) fill(region, band.rgb());
+                if (!region.isEmpty()) fill(region, w.rgb());
             }
             return;
         }
@@ -212,34 +205,14 @@ final class WmfWriter {
         double span = radial ? g[2] : Math.hypot(g[2] - g[0], g[3] - g[1]);   // units per unit of pos
         if (span < 1e-6) { fill(area, st.get(0).rgb()); return; }
 
-        // bands in pos order: (lo, hi, colour); ±infinity = beyond the first / last stop
-        List<double[]> bands = new ArrayList<>();
-        bands.add(new double[]{Double.NEGATIVE_INFINITY, st.get(0).pos(), st.get(0).rgb()});
-        for (int i = 0; i + 1 < st.size(); i++) {
-            double p0 = st.get(i).pos(), p1 = st.get(i + 1).pos();
-            int c0 = st.get(i).rgb(), c1 = st.get(i + 1).rgb();
-            int steps = Math.max(Math.abs(ch(c0, 16) - ch(c1, 16)), Math.max(Math.abs(ch(c0, 8) - ch(c1, 8)), Math.abs(ch(c0, 0) - ch(c1, 0))));
-            steps = (int) Math.max(1, Math.min(steps, (p1 - p0) * span / 2));   // bands at least 2 units wide
-            for (int k = 0; k < steps; k++)
-                bands.add(new double[]{p0 + (p1 - p0) * k / steps, p0 + (p1 - p0) * (k + 1) / steps, lerp(c0, c1, (k + 0.5) / steps)});
-        }
-        VectorDrawing.Stop last = st.get(st.size() - 1);
-        bands.add(new double[]{last.pos(), Double.POSITIVE_INFINITY, last.rgb()});
-        // merge neighbours of the same colour
-        List<double[]> merged = new ArrayList<>();
-        for (double[] bd : bands) {
-            double[] prev = merged.isEmpty() ? null : merged.get(merged.size() - 1);
-            if (prev != null && prev[2] == bd[2]) prev[1] = bd[1];
-            else merged.add(bd);
-        }
-
+        // bands at least 2 units wide, each from its start to the far end: later bands paint over the rest
         double reach = Math.hypot(cb.getWidth(), cb.getHeight()) + Math.hypot(cb.getCenterX() - g[0], cb.getCenterY() - g[1]) + span;
-        for (double[] bd : merged) {
-            double lo = bd[0], hi = Double.POSITIVE_INFINITY;   // to the far end: later bands paint over the rest
+        for (VectorDrawing.Band band : VectorDrawing.bands(st, 2 / span)) {
+            double lo = band.pos(), hi = Double.POSITIVE_INFINITY;
             Area region = new Area(radial ? ring(g, lo, hi, reach) : strip(g, lo, hi, reach));
             if (!region.getBounds2D().intersects(cb)) continue;
             region.intersect(area);
-            if (!region.isEmpty()) fill(region, (int) bd[2]);
+            if (!region.isEmpty()) fill(region, band.rgb());
         }
     }
 
@@ -271,13 +244,6 @@ final class WmfWriter {
     }
 
     private static int ch(int rgb, int shift) { return (rgb >> shift) & 255; }
-
-    private static int lerp(int c0, int c1, double u) {
-        int r = (int) Math.round(ch(c0, 16) + (ch(c1, 16) - ch(c0, 16)) * u);
-        int gr = (int) Math.round(ch(c0, 8) + (ch(c1, 8) - ch(c0, 8)) * u);
-        int b = (int) Math.round(ch(c0, 0) + (ch(c1, 0) - ch(c0, 0)) * u);
-        return r << 16 | gr << 8 | b;
-    }
 
     /**
      * The shape's sub-paths, flattened, as integer x,y arrays.  {@code forFill}: sub-paths with fewer than 3 points are
@@ -336,8 +302,8 @@ final class WmfWriter {
         Point2D a = m.transform(new Point2D.Double(0, 0), null), b = m.transform(new Point2D.Double(w, h), null);
         int x0 = clamp(a.getX()), y0 = clamp(a.getY()), dw = clamp(b.getX()) - x0, dh = clamp(b.getY()) - y0;
         if (dw == 0 || dh == 0) return;
-        boolean mono = img.getType() == java.awt.image.BufferedImage.TYPE_BYTE_BINARY
-                && img.getColorModel() instanceof java.awt.image.IndexColorModel icm && icm.getMapSize() == 2;
+        int[] two = Exporter.twoColours(img);
+        boolean mono = two != null;
         int bpp = mono ? 1 : 24, stride = ((w * bpp + 31) / 32) * 4;
         ByteArrayOutputStream dib = new ByteArrayOutputStream(40 + 8 + stride * h);
         int[] header = {40, w, h};
@@ -349,12 +315,11 @@ final class WmfWriter {
         le32(dib, 0); le32(dib, 0);        // resolution
         le32(dib, mono ? 2 : 0); le32(dib, 0);
         if (mono) {
-            java.awt.image.IndexColorModel icm = (java.awt.image.IndexColorModel) img.getColorModel();
-            for (int i = 0; i < 2; i++) {
-                int c = (icm.getRGB(i) >>> 24) == 0 ? 0xFFFFFF : icm.getRGB(i);
+            for (int argb : two) {
+                int c = (argb >>> 24) == 0 ? 0xFFFFFF : argb;
                 dib.write(c & 0xff); dib.write((c >> 8) & 0xff); dib.write((c >> 16) & 0xff); dib.write(0);
             }
-            byte[] bits = ((java.awt.image.DataBufferByte) img.getRaster().getDataBuffer()).getData();
+            byte[] bits = Exporter.bits(img);
             int rowBytes = (w + 7) / 8;
             byte[] row = new byte[stride];
             for (int y = h - 1; y >= 0; y--) {     // DIB rows bottom first

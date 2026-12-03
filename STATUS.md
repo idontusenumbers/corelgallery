@@ -173,11 +173,11 @@ exported; Approximated = drawn, but not as CorelDRAW does; Not done = missing fr
   then visible, then ahead nearest first; work outside the current window is skipped. No pause during fast scrolling
   (tried and removed). Render threads = cores − 1.
 - Art: CCX/CMX -> `CompactDrawing`, thumbnails only (exports, copy, drag-out, preview and Quick Look always decode a
-  full `VectorDrawing`). Four arrays: `data` (segment types 2 bits each, then coordinates as zigzag varint deltas from
+  full `VectorDrawing`). Three arrays: `data` (segment types 2 bits each, then coordinates as zigzag varint deltas from
   the previous x/y, restarting at 0 for each shape: lossless, ~1.07 B per coordinate instead of 2), `index` (per shape:
-  first segment, first coordinate byte << 1 | outline-behind flag), `paint` (fill Paint + `VectorDrawing.Pen` per shape, built at
-  decode time), `penWidth` (float). The PathIterator decodes as it walks; one reusable Shape/PathIterator per draw.
-  ~13 KB per drawing (old layout ~25 KB, same 3,000 files). Renders pixel-identically to `VectorDrawing` (checked on
+  first segment, first coordinate byte), `paint` (fill Paint + `VectorDrawing.Pen` per shape, built at
+  decode time). The PathIterator decodes as it walks; one reusable Shape/PathIterator per draw.
+  ~13 KB per drawing (13.6 KB held with pool slack; old layout ~25 KB). Renders pixel-identically to `VectorDrawing` (checked on
   3,000 random files at 64/128/256, with drawings rebuilt in recycled arrays).
 - Art array pool (`CompactDrawing.Pool`, static, 32 MB cap across types): sizes rounded up to quarter-power-of-two
   classes (≤25% slack; ~14 KB held per drawing). `ThumbnailCache.releaseArt` recycles art when its entry leaves the

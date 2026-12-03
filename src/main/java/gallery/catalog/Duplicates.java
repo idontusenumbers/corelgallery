@@ -479,7 +479,7 @@ final class Duplicates implements Serializable {
         if (d.length < 20 || d[0] != 'R' || d[1] != 'I' || d[2] != 'F' || d[3] != 'F') return null;
         int pos = 12;
         while (pos + 8 <= d.length) {
-            int sz = (d[pos + 4] & 0xff) | (d[pos + 5] & 0xff) << 8 | (d[pos + 6] & 0xff) << 16 | (d[pos + 7] & 0xff) << 24;
+            int sz = le32(d, pos + 4);
             if (sz < 0) return null;
             boolean disp = d[pos] == 'D' && d[pos + 1] == 'I' && d[pos + 2] == 'S' && d[pos + 3] == 'P';
             if (disp) return pos + 8 + (long) sz <= d.length ? new int[]{pos + 8, sz} : new int[]{-1, 0};
