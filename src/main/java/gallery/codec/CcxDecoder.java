@@ -662,9 +662,9 @@ public final class CcxDecoder {
                     if (ns == 2 && stops.get(1).pos() <= stops.get(0).pos())
                         stops.set(1, new VectorDrawing.Stop(100, stops.get(1).rgb()));
                     if (ns == 2 && stops.get(0).pos() >= 100) stops.set(0, new VectorDrawing.Stop(0, stops.get(0).rgb()));
-                    // square fills (not seen on these discs) are drawn as radial ones
                     VectorDrawing.Fill.Kind k = switch (type) {
-                        case 1, 3 -> VectorDrawing.Fill.Kind.RADIAL;
+                        case 1 -> VectorDrawing.Fill.Kind.RADIAL;
+                        case 3 -> VectorDrawing.Fill.Kind.SQUARE;
                         case 2 -> VectorDrawing.Fill.Kind.CONICAL;
                         default -> VectorDrawing.Fill.Kind.LINEAR;
                     };

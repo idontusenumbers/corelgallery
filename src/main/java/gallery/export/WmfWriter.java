@@ -169,12 +169,12 @@ final class WmfWriter {
         Area area = new Area(shape);
         if (clip != null) area.intersect(clip);
         if (area.isEmpty()) return;
-        if (f.kind() == VectorDrawing.Fill.Kind.CONICAL) {   // wedges, each over the ones before
+        if (f.isBanded()) {   // wedges, each over the ones before
             double[] c = VectorDrawing.centre(f, modelBounds);
             double reach = 1 + Math.max(1, Math.hypot(Math.max(c[0] - modelBounds.getMinX(), modelBounds.getMaxX() - c[0]),
                     Math.max(c[1] - modelBounds.getMinY(), modelBounds.getMaxY() - c[1])));
             for (VectorDrawing.Band band : VectorDrawing.bands(st, 1e-3)) {
-                Path2D w = VectorDrawing.conicalWedge(f, modelBounds, Math.max(0, band.pos()), reach);
+                Path2D w = VectorDrawing.bandRegion(f, modelBounds, Math.max(0, band.pos()), reach);
                 if (w == null) continue;
                 Area region = new Area(t.createTransformedShape(w));
                 region.intersect(area);

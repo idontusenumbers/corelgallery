@@ -124,7 +124,7 @@ exported; Approximated = drawn, but not as CorelDRAW does; Not done = missing fr
 | Radial with centre offset | Done | 541 | `GALLERY1M10:Clipart/Designs/DECOR4.CCX`<br>`GALLERY1M09:Clipart/Birds/Watrfowl/ALBATRST.CCX`<br>`GALLERY1M09:Clipart/Birds/Songbrds/BACHWARB.CCX`<br>`GALLERY1M13:Clipart/Science/Symbols/PYRENE.CCX`<br>`GALLERY1M11:Clipart/Office/Supplies/STUFF057.CCX` |
 | Radial with edge pad | Done | 217 | `GALLERY1M10:Clipart/Designs/DECOR4.CCX`<br>`GALLERY1M09:Clipart/Birds/Watrfowl/ALBATRST.CCX`<br>`GALLERY1M09:Clipart/Birds/Songbrds/BACHWARB.CCX`<br>`GALLERY1M13:Clipart/Science/Symbols/PYRENE.CCX`<br>`GALLERY1M11:Clipart/Japan/Newyear/Usagi_3.CCX` |
 | Conical fountain fill | Done (weakest evidence) | 107 | `GALLERY1M14:Clipart/TRANSPOR/Vans/EU_VAN4.CCX`<br>`GALLERY1M09:Clipart/Birds/Watrfowl/ALBATRST.CCX`<br>`GALLERY1M09:Clipart/Birds/Songbrds/BACHWARB.CCX`<br>`GALLERY1M14:Clipart/TRANSPOR/Service/BRAKCYLC.CCX`<br>`GALLERY1M10:Clipart/COMMUNIC/Telephne/CELPHON2.CCX` |
-| Square fountain fill | Approximated: drawn as radial | 30 | `GALLERY1M13:Clipart/SPORTS/Cycling/BIKE0009.CCX`<br>`GALLERY1M09:Clipart/Cards/Christma/season1.CCX`<br>`GALLERY1M11:Clipart/HOME/Furnitre/TABLE002.CCX`<br>`GALLERY1M13:Clipart/Spec_occ/Christma/Xmasmisc/CANDL002.CCX`<br>`GALLERY1M13:Clipart/SPORTS/Vehicles/DRAGSTER.CCX` |
+| Square fountain fill | Done (modest evidence) | 30 | `GALLERY1M13:Clipart/SPORTS/Cycling/BIKE0009.CCX`<br>`GALLERY1M09:Clipart/Cards/Christma/season1.CCX`<br>`GALLERY1M11:Clipart/HOME/Furnitre/TABLE002.CCX`<br>`GALLERY1M13:Clipart/Spec_occ/Christma/Xmasmisc/CANDL002.CCX`<br>`GALLERY1M13:Clipart/SPORTS/Vehicles/DRAGSTER.CCX` |
 | Custom fountain, 3+ colours | Done | 950 | `GALLERY1M13:Clipart/SPORTS/Individl/matador1.CCX`<br>`GALLERY1M13:Clipart/Science/Equipmnt/FLASK001.CCX`<br>`GALLERY1M10:Clipart/FANTASY/saucer.CCX`<br>`GALLERY1M14:Clipart/TRANSPOR/Vans/EU_VAN4.CCX`<br>`GALLERY1M10:Clipart/Char_set/Greek3/OMICORN.CCX` |
 | Two-colour fountain storing both stops at 0 | Done (blends fully) | 135 | `GALLERY1M13:Clipart/Spec_occ/Misc/FIREC002.CCX`<br>`GALLERY1M11:Clipart/Japan/Design/ship-3.CCX`<br>`GALLERY1M11:Clipart/Office/Watermrk/WATRM203.CCX`<br>`GALLERY1M10:Clipart/Char_set/Pool/POOL0001.ccx`<br>`GALLERY1M13:Clipart/SPORTS/Hockey/HOCKY001.CCX` |
 | Shapes inside 'proc' chunks | Done (drawn in place) | 74 | `GALLERY1M09:Clipart/AFRICA/Tiles/BUCK01.CCX`<br>`GALLERY1M10:Clipart/Charts/PLTNCHRT.CCX`<br>`GALLERY1M11:Clipart/FISH/JUMPFISH.CCX`<br>`GALLERY1M10:Clipart/FAITH/CHOIR.CCX`<br>`GALLERY1M09:Clipart/AFRICA/Eastereg/EASTEG15.CCX` |
@@ -304,7 +304,7 @@ the box, y up), u16 steps, u16 blend mode (0 two-colour, 3 custom; no rainbow se
 as the type (folding in the pad), so radial fills with a pad and all conical fills were drawn linear, and pad and centre
 were ignored. Geometry (`VectorDrawing.linearAxis/radialCircle/centre/conicalPos`): pad trims both ends of linear and
 radial blends; radial = circle at the offset centre reaching the box's farthest corner, times (1 - 2 pad); conical = last
-colour along the angle, first opposite, symmetric both sides, no pad; square (type 3, 30 files; the old misreading hid them) drawn radial, an approximation: CorelDRAW's square fill is a diamond-shaped blend. A few two-colour
+colour along the angle, first opposite, symmetric both sides, no pad; square (type 3, 30 files; the old misreading hid them, added 2026-12-02) = concentric squares turned by the fill's angle: blend position 1 - max(|u|, |v|) / r in the turned frame, r the smallest square reaching the box's corners, times (1 - 2 pad) (`squarePos`, `squareRadius`); against the previews 11.67 vs 11.76 with the radial radius and 11.72 drawn radial (FRAME095/096 and WEDNG007 decide it; modest evidence). Viewer: `PositionPaint` (shared with conical); exports: bands of nested squares, like conical's wedges (`VectorDrawing.bandRegion`). A few two-colour
 fills store both stop positions as 0: treated as 0..100.
 How it was checked: no Corel exports exist on the discs, and Inkscape's libcdr would not open CCX, so each file's own DISP
 preview (Corel's 96x96 render) was the reference, scored on gradient pixels only (3x3 blur against dithering) and only for
@@ -327,8 +327,7 @@ odd widths untested). A pure algorithm port stays optional.
   -99/-100 Begin/EndParagraph, -101 CharInfo, -102 Characters. libcdr parses none of them (its readCommands handles only
   9, 11, 13, 66-69, 111) and reads no font table ('rott' is line styles, 2 bytes each). Clipping would be 88-90
   (AddClippingRegion, RemoveLastClippingRegion, ClearClipping): none in all 152,822 files. Also unhandled: -22/-23
-  Begin/EndEmbedded (13 files, mostly Charts), -17 BeginProcedure / -18 EndSection; square fountain fills (30 files)
-  drawn as radial instead of CorelDRAW's diamond blend; PostScript fills (fill type 6, 1 shape: outline only). See the feature table for examples of each. .cdr/.wmf/.emf input.
+  Begin/EndEmbedded (13 files, mostly Charts), -17 BeginProcedure / -18 EndSection; PostScript fills (fill type 6, 1 shape: outline only). See the feature table for examples of each. .cdr/.wmf/.emf input.
 - Untested: portrait/odd-width WI.
 - Possible follow-ups: multi-select copy/export; copy as SVG text; more duplicate recall for differently named files;
   per-folder "hide duplicates" explanation in UI.

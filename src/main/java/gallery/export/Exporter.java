@@ -198,12 +198,12 @@ public final class Exporter {
                     fillAttr = hex(st.isEmpty() ? f.rgb() : st.get(0).rgb());
                 } else {
                     String id = "g" + (++gid[0]);
-                    if (f.kind() == VectorDrawing.Fill.Kind.CONICAL) {
+                    if (f.isBanded()) {
                         // no conical gradient in SVG: wedges clipped to the shape
                         defs.append("<clipPath id=\"").append(id).append("\"><path d=\"").append(svgPath(it.path()))
                                 .append("\" clip-rule=\"evenodd\"/></clipPath>\n");
                         StringBuilder g = new StringBuilder("<g clip-path=\"url(#").append(id).append(")\">\n");
-                        for (Wedge w : conicalWedges(f, pb))
+                        for (Wedge w : bandShapes(f, pb))
                             g.append("<path d=\"").append(svgPath(w.path())).append("\" fill=\"").append(hex(w.rgb())).append("\"/>\n");
                         conical = g.append("</g>\n").toString();
                     } else if (f.kind() == VectorDrawing.Fill.Kind.RADIAL) {
@@ -408,17 +408,17 @@ public final class Exporter {
     }
 
     /**
-     * A conical fill (which no output format has) as colour wedges, one per 8-bit colour step, to be clipped to the
-     * shape and drawn in order: each covers everything from its blend position on, over the ones before, so no seams
-     * show between them.
+     * A conical or square fill (which no output format has) as colour bands (wedges or squares), one per 8-bit colour
+     * step, to be clipped to the shape and drawn in order: each covers everything from its blend position on, over the
+     * ones before, so no seams show between them.
      */
-    private static List<Wedge> conicalWedges(VectorDrawing.Fill f, Rectangle2D pb) {
+    private static List<Wedge> bandShapes(VectorDrawing.Fill f, Rectangle2D pb) {
         double[] c = VectorDrawing.centre(f, pb);
         double reach = 1 + Math.max(Math.hypot(Math.max(c[0] - pb.getMinX(), pb.getMaxX() - c[0]),
                 Math.max(c[1] - pb.getMinY(), pb.getMaxY() - c[1])), 1);
         List<Wedge> out = new ArrayList<>();
         for (VectorDrawing.Band band : VectorDrawing.bands(VectorDrawing.normalizedStops(f), 1e-3)) {
-            Path2D w = VectorDrawing.conicalWedge(f, pb, Math.max(0, band.pos()), reach);
+            Path2D w = VectorDrawing.bandRegion(f, pb, Math.max(0, band.pos()), reach);
             if (w != null) out.add(new Wedge(w, band.rgb()));
         }
         return out;
@@ -576,9 +576,9 @@ public final class Exporter {
                 if (f.kind() == VectorDrawing.Fill.Kind.PATTERN) {
                     patterns.add(new Object[]{f.tile(), f.tile().anchor(it.path().getBounds2D())});
                     content.append("/Pattern cs /P").append(patterns.size()).append(" scn\n").append(path).append("f*\n");
-                } else if (isGradient(f) && f.kind() == VectorDrawing.Fill.Kind.CONICAL) {
+                } else if (isGradient(f) && f.isBanded()) {
                     content.append("q\n").append(path).append("W* n\n");
-                    for (Wedge w : conicalWedges(f, it.path().getBounds2D()))
+                    for (Wedge w : bandShapes(f, it.path().getBounds2D()))
                         content.append(rgb01(w.rgb())).append(" rg\n").append(pdfPath(w.path(), false)).append("f\n");
                     content.append("Q\n");
                 } else if (isGradient(f)) {
@@ -663,9 +663,9 @@ public final class Exporter {
             if (f.kind() != VectorDrawing.Fill.Kind.NONE) {
                 if (f.kind() == VectorDrawing.Fill.Kind.PATTERN) {
                     epsPattern(sb, path, f.tile(), it.path().getBounds2D(), dataId);
-                } else if (isGradient(f) && f.kind() == VectorDrawing.Fill.Kind.CONICAL) {
+                } else if (isGradient(f) && f.isBanded()) {
                     sb.append("gsave newpath\n").append(path).append("eoclip newpath\n");
-                    for (Wedge w : conicalWedges(f, it.path().getBounds2D()))
+                    for (Wedge w : bandShapes(f, it.path().getBounds2D()))
                         sb.append(rgb01(w.rgb())).append(" setrgbcolor\nnewpath\n").append(pdfPath(w.path(), true)).append("fill\n");
                     sb.append("grestore\n");
                 } else if (isGradient(f)) {

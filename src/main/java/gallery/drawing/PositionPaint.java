@@ -14,21 +14,20 @@ import java.awt.image.WritableRaster;
 import java.util.List;
 
 /**
- * CorelDRAW's conical fountain fill for Java2D, which has no such gradient: each pixel's colour follows its direction
- * from the fill's centre ({@link VectorDrawing#conicalPos}).  Colours come from a table of {@link #STEPS} blend
- * positions, finer than 8-bit colour can show.
+ * A fountain fill Java2D has no gradient for (CorelDRAW's conical and square fills): each pixel's colour comes from its
+ * blend position, worked out by {@code position} from the pixel's drawing coordinates.  Colours come from a table of
+ * {@link #STEPS} blend positions, finer than 8-bit colour can show.
  */
-final class ConicalPaint implements Paint {
+final class PositionPaint implements Paint {
+    /** Blend position (0 = first stop, 1 = last) at drawing coordinates (x, y). */
+    interface Position { double at(double x, double y); }
+
     private static final int STEPS = 1024;
-    private final double cx, cy;
-    private final VectorDrawing.Fill fill;
+    private final Position position;
     private final int[] table = new int[STEPS + 1];
 
-    ConicalPaint(VectorDrawing.Fill f, Rectangle2D b, List<VectorDrawing.Stop> stops) {
-        double[] c = VectorDrawing.centre(f, b);
-        cx = c[0];
-        cy = c[1];
-        fill = f;
+    PositionPaint(List<VectorDrawing.Stop> stops, Position position) {
+        this.position = position;
         for (int i = 0; i <= STEPS; i++) table[i] = 0xFF000000 | VectorDrawing.colourAt(stops, (double) i / STEPS);
     }
 
@@ -55,8 +54,8 @@ final class ConicalPaint implements Paint {
                     for (int i = 0; i < w; i++) { p[2 * i] = x + i + 0.5; p[2 * i + 1] = y + j + 0.5; }
                     toUser.transform(p, 0, p, 0, w);
                     for (int i = 0; i < w; i++) {
-                        double deg = Math.toDegrees(Math.atan2(-(p[2 * i + 1] - cy), p[2 * i] - cx));   // y up
-                        row[i] = table[(int) Math.round(VectorDrawing.conicalPos(fill, deg) * STEPS)];
+                        double pos = Math.max(0, Math.min(1, position.at(p[2 * i], p[2 * i + 1])));
+                        row[i] = table[(int) Math.round(pos * STEPS)];
                     }
                     r.setDataElements(0, j, w, 1, row);
                 }

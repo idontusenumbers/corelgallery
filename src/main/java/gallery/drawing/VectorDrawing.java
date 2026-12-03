@@ -23,10 +23,12 @@ public final class VectorDrawing implements Drawing {
     public record Fill(Kind kind, int rgb, double angleDeg, List<Stop> stops, double pad, double centreX, double centreY, Tile tile,
                        double opacity) {
         /**
-         * CONICAL: the colour depends on the direction from the centre (see {@link #conicalPos}).  PATTERN: the shape is
+         * CONICAL: the colour depends on the direction from the centre (see {@link #conicalPos}).  SQUARE: on the
+         * distance from the centre along the fill's rotated axes, the larger of the two (concentric squares; see
+         * {@link #squarePos}).  PATTERN: the shape is
          * tiled with {@code tile}; {@code rgb} is then the tile's average colour, for formats that cannot tile.
          */
-        public enum Kind { NONE, SOLID, LINEAR, RADIAL, CONICAL, PATTERN }
+        public enum Kind { NONE, SOLID, LINEAR, RADIAL, CONICAL, SQUARE, PATTERN }
         public static final Fill NONE = new Fill(Kind.NONE, 0, 0, List.of());
         public Fill(Kind kind, int rgb, double angleDeg, List<Stop> stops) { this(kind, rgb, angleDeg, stops, 0, 0.5, 0.5, null, 1); }
         public Fill(Kind kind, int rgb, double angleDeg, List<Stop> stops, double pad, double centreX, double centreY) {
@@ -41,7 +43,9 @@ public final class VectorDrawing implements Drawing {
          */
         public Fill withOpacity(double opacity) { return new Fill(kind, rgb, angleDeg, stops, pad, centreX, centreY, tile, opacity); }
         public static Fill pattern(Tile tile) { return new Fill(Kind.PATTERN, tile.averageRgb(), 0, List.of(), 0, 0.5, 0.5, tile); }
-        public boolean isGradient() { return kind == Kind.LINEAR || kind == Kind.RADIAL || kind == Kind.CONICAL; }
+        public boolean isGradient() { return kind == Kind.LINEAR || kind == Kind.RADIAL || kind == Kind.CONICAL || kind == Kind.SQUARE; }
+        /** Gradients no output format has, written as bands of flat colour (see {@link VectorDrawing#bandRegion}). */
+        public boolean isBanded() { return kind == Kind.CONICAL || kind == Kind.SQUARE; }
         private static final Fill[] SOLID = new Fill[4096];   // recently used solid fills (immutable: sharing is safe)
         public static Fill solid(int rgb) {
             int h = (rgb ^ rgb >>> 12) & (SOLID.length - 1);
@@ -203,6 +207,54 @@ public final class VectorDrawing implements Drawing {
         return 1 - Math.abs(d) / 180;
     }
 
+    /** A square fill's (x, y) in its own frame: from the centre, turned back by the fill's angle (y up). */
+    private static double[] squareAxes(Fill f, double[] c, double x, double y) {
+        double a = Math.toRadians(f.angleDeg());
+        double dx = x - c[0], dy = -(y - c[1]);
+        return new double[]{dx * Math.cos(a) + dy * Math.sin(a), -dx * Math.sin(a) + dy * Math.cos(a)};
+    }
+
+    /**
+     * A square fill's half-size: the smallest square (in the fill's turned frame) reaching the box's corners from the
+     * centre, shrunk by the edge pad at both ends as radial fills are.  Of the sizes tried against Corel's previews this
+     * fits best (30 files: 11.67 vs 11.76 for the radial fill's farthest-corner distance, 11.72 drawn radial).
+     */
+    public static double squareRadius(Fill f, Rectangle2D b) {
+        double[] c = centre(f, b);
+        double r = 0;
+        for (double[] k : new double[][]{{b.getMinX(), b.getMinY()}, {b.getMaxX(), b.getMinY()}, {b.getMinX(), b.getMaxY()}, {b.getMaxX(), b.getMaxY()}}) {
+            double[] u = squareAxes(f, c, k[0], k[1]);
+            r = Math.max(r, Math.max(Math.abs(u[0]), Math.abs(u[1])));
+        }
+        return Math.max(1, r * Math.max(1e-6, 1 - 2 * f.pad()));
+    }
+
+    /** Square fill: the blend position at (x, y): 1 at the centre, 0 at the square of half-size {@code r}. */
+    public static double squarePos(Fill f, double[] c, double r, double x, double y) {
+        double[] u = squareAxes(f, c, x, y);
+        return 1 - Math.max(Math.abs(u[0]), Math.abs(u[1])) / r;
+    }
+
+    /**
+     * The region of a conical or square fill whose blend position is at least {@code pos}, reaching {@code reach} from
+     * the centre: a wedge (conical) or a square (square).  Null when empty.
+     */
+    public static Path2D bandRegion(Fill f, Rectangle2D b, double pos, double reach) {
+        if (f.kind() == Fill.Kind.CONICAL) return conicalWedge(f, b, pos, reach);
+        double[] c = centre(f, b);
+        double h = pos <= 0 ? Math.max(reach, squareRadius(f, b)) * 2 : squareRadius(f, b) * (1 - pos);
+        if (h <= 0) return null;
+        double a = Math.toRadians(f.angleDeg());
+        double ux = Math.cos(a) * h, uy = -Math.sin(a) * h, vx = Math.sin(a) * h, vy = Math.cos(a) * h;   // y down
+        Path2D.Double p = new Path2D.Double();
+        p.moveTo(c[0] + ux + vx, c[1] + uy + vy);
+        p.lineTo(c[0] - ux + vx, c[1] - uy + vy);
+        p.lineTo(c[0] - ux - vx, c[1] - uy - vy);
+        p.lineTo(c[0] + ux - vx, c[1] + uy - vy);
+        p.closePath();
+        return p;
+    }
+
     /** The colour at blend position {@code pos} of the (normalized) stops: linear in RGB, the end colours beyond. */
     public static int colourAt(List<Stop> st, double pos) {
         if (pos <= st.get(0).pos()) return st.get(0).rgb();
@@ -309,7 +361,15 @@ public final class VectorDrawing implements Drawing {
         for (int i = 0; i < fr.length; i++) { fr[i] = (float) s.get(i).pos(); cl[i] = color(s.get(i).rgb()); }
         for (int i = 1; i < fr.length; i++) if (fr[i] <= fr[i - 1]) fr[i] = Math.min(1f, fr[i - 1] + 1e-4f);
         try {
-            if (f.kind() == Fill.Kind.CONICAL) return new ConicalPaint(f, b, st);
+            if (f.kind() == Fill.Kind.CONICAL) {
+                double[] c = centre(f, b);
+                return new PositionPaint(st, (x, y) -> conicalPos(f, Math.toDegrees(Math.atan2(-(y - c[1]), x - c[0]))));
+            }
+            if (f.kind() == Fill.Kind.SQUARE) {
+                double[] c = centre(f, b);
+                double r = squareRadius(f, b);
+                return new PositionPaint(st, (x, y) -> squarePos(f, c, r, x, y));
+            }
             if (f.kind() == Fill.Kind.RADIAL) {
                 double[] c = radialCircle(f, b);
                 // Corel's first stop is the outer edge for radial fills; Java2D's is the centre

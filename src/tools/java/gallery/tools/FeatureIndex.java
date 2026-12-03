@@ -41,7 +41,7 @@ public final class FeatureIndex {
             new Feature("Radial with centre offset", "Done", f -> any(f, x -> x.type() == 1 && (x.centreX() != 0 || x.centreY() != 0))),
             new Feature("Radial with edge pad", "Done", f -> any(f, x -> x.type() == 1 && x.pad() > 0)),
             new Feature("Conical fountain fill", "Done (weakest evidence)", f -> any(f, x -> x.type() == 2)),
-            new Feature("Square fountain fill", "Approximated: drawn as radial", f -> any(f, x -> x.type() == 3)),
+            new Feature("Square fountain fill", "Done (modest evidence)", f -> any(f, x -> x.type() == 3)),
             new Feature("Custom fountain, 3+ colours", "Done", f -> any(f, x -> x.stopPos().length >= 3)),
             new Feature("Two-colour fountain storing both stops at 0", "Done (blends fully)",
                     f -> any(f, x -> x.stopPos().length == 2 && x.stopPos()[1] <= x.stopPos()[0])),
