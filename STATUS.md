@@ -136,7 +136,7 @@ exported; Approximated = drawn, but not as CorelDRAW does; Not done = missing fr
 | Bitmap inside a 'proc' (a fill's tile) | Done: used by the fill, not drawn in place | 6 | `GALLERY1M10:Clipart/COMPUTER/Internet/netsurf.CCX`<br>`GALLERY1M10:Clipart/FAITH/nat_2.CCX`<br>`GALLERY1M10:Clipart/Fam_tree/Template/BOOKPLA3.CCX`<br>`GALLERY1M13:Clipart/TOOLS/Power/ORBITSND.CCX`<br>`GALLERY1M10:Clipart/COMPUTER/Internet/surferA.CCX` |
 | Texture / pattern fill (fill types 6, 7, 10, 11) | Done (PostScript fill, 1 shape: outline only) | 38 | `GALLERY1M10:Clipart/Fam_tree/Inanimat/Wp_Crsd6.CCX`<br>`GALLERY1M10:Clipart/Charts/PLTNCHRT.CCX`<br>`GALLERY1M11:Clipart/FISH/JUMPFISH.CCX`<br>`GALLERY1M09:Clipart/BUILDING/Residnl/VCTORIAN.CCX`<br>`GALLERY1M10:Clipart/BORDERS/Animals/TURTLE.CCX` |
 | Text (codes -20/-21, -65, -70..-73, -85, -98..-102) | Not done: skipped | 1,732 | `GALLERY1M11:Clipart/Maps/EUROPE/Spain9.CCX`<br>`GALLERY1M11:Clipart/Maps/Contnent/sa.CCX`<br>`GALLERY1M11:Clipart/FOOD/MENUS/takeout.CCX`<br>`GALLERY1M11:Clipart/Maps/CNTLAMER/BELIZBAS.CCX`<br>`GALLERY1M11:Clipart/Maps/ASIA/SPRATLY.CCX` |
-| Embedded object (codes -22/-23) | Not done: skipped | 13 | `GALLERY1M10:Clipart/Charts/PLTNCHRT.CCX`<br>`GALLERY1M11:Clipart/FISH/JUMPFISH.CCX`<br>`GALLERY1M09:Clipart/BUILDING/Residnl/VCTORIAN.CCX`<br>`GALLERY1M10:Clipart/BORDERS/Animals/TURTLE.CCX`<br>`GALLERY1M09:Clipart/Cards/Christma/CARD08.CCX` |
+| Embedded object (codes -22/-23) | Done (a pattern tile's art, drawn in the tile) | 13 | `GALLERY1M10:Clipart/Charts/PLTNCHRT.CCX`<br>`GALLERY1M11:Clipart/FISH/JUMPFISH.CCX`<br>`GALLERY1M09:Clipart/BUILDING/Residnl/VCTORIAN.CCX`<br>`GALLERY1M10:Clipart/BORDERS/Animals/TURTLE.CCX`<br>`GALLERY1M09:Clipart/Cards/Christma/CARD08.CCX` |
 | BeginProcedure / EndSection (codes -17/-18) | Ignored | 74 | `GALLERY1M09:Clipart/AFRICA/Tiles/BUCK01.CCX`<br>`GALLERY1M10:Clipart/Charts/PLTNCHRT.CCX`<br>`GALLERY1M11:Clipart/FISH/JUMPFISH.CCX`<br>`GALLERY1M10:Clipart/FAITH/CHOIR.CCX`<br>`GALLERY1M09:Clipart/AFRICA/Eastereg/EASTEG15.CCX` |
 | PowerClip container | Done (contents clipped) | 56 | `GALLERY1M09:Clipart/AFRICA/Tiles/BUCK01.CCX`<br>`GALLERY1M10:Clipart/FAITH/CHOIR.CCX`<br>`GALLERY1M09:Clipart/AFRICA/Eastereg/EASTEG15.CCX`<br>`GALLERY1M10:Clipart/Char_set/Cartoon/C.CCX`<br>`GALLERY1M09:Clipart/AFRICA/Dolls/ALIEN07.CCX` |
 | Lens (glass: partly transparent fill) | Done (EPS, WMF: mixed toward white) | 30 | `GALLERY1M09:Clipart/AIRCRAFT/Misc/s-126.CCX`<br>`GALLERY1M14:Clipart/TRANSPOR/Cars/EUCAR1.CCX`<br>`GALLERY1M11:Clipart/Flags/Flyflag/macedonf.CCX`<br>`GALLERY1M14:Clipart/TRANSPOR/Trucks/EU_TRUK6.CCX`<br>`GALLERY1M14:Clipart/TRAVEL/Misc/CARAVAN1.CCX` |
@@ -326,8 +326,10 @@ odd widths untested). A pure algorithm port stays optional.
   EndTextStream, -65 DrawChars, -70/-71 Begin/EndTextObject, -72/-73 Begin/EndTextGroup, -85 SetCharStyle, -98 TextFrame,
   -99/-100 Begin/EndParagraph, -101 CharInfo, -102 Characters. libcdr parses none of them (its readCommands handles only
   9, 11, 13, 66-69, 111) and reads no font table ('rott' is line styles, 2 bytes each). Clipping would be 88-90
-  (AddClippingRegion, RemoveLastClippingRegion, ClearClipping): none in all 152,822 files. Also unhandled: -22/-23
-  Begin/EndEmbedded (13 files, mostly Charts), -17 BeginProcedure / -18 EndSection; PostScript fills (fill type 6, 1 shape: outline only). See the feature table for examples of each. .cdr/.wmf/.emf input.
+  (AddClippingRegion, RemoveLastClippingRegion, ClearClipping): none in all 152,822 files. Also ignored, harmlessly: -17
+  BeginProcedure / -18 EndSection (proc markers); -22/-23 Begin/EndEmbedded (13 files) only ever wrap the art inside a
+  full-colour pattern's tile proc (payload always 01 00 00 00 00 00 00 00; 303 shapes, 18 groups, 1 bitmap), which is
+  drawn as the tile; PostScript fills (fill type 6, 1 shape: outline only). See the feature table for examples of each. .cdr/.wmf/.emf input.
 - Untested: portrait/odd-width WI.
 - Possible follow-ups: multi-select copy/export; copy as SVG text; more duplicate recall for differently named files;
   per-folder "hide duplicates" explanation in UI.

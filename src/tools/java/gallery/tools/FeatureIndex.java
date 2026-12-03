@@ -55,7 +55,7 @@ public final class FeatureIndex {
             new Feature("Texture / pattern fill (fill types 6, 7, 10, 11)", "Done (PostScript fill, 1 shape: outline only)",
                     f -> f.fillTypes.stream().anyMatch(t -> t > 2)),
             new Feature("Text (codes -20/-21, -65, -70..-73, -85, -98..-102)", "Not done: skipped", f -> f.codes.contains(-102) || f.codes.contains(-65)),
-            new Feature("Embedded object (codes -22/-23)", "Not done: skipped", f -> f.codes.contains(-22)),
+            new Feature("Embedded object (codes -22/-23)", "Done (a pattern tile's art, drawn in the tile)", f -> f.codes.contains(-22)),
             new Feature("BeginProcedure / EndSection (codes -17/-18)", "Ignored", f -> f.codes.contains(-17)),
             new Feature("PowerClip container", "Done (contents clipped)", f -> f.container),
             new Feature("Lens (glass: partly transparent fill)", "Done (EPS, WMF: mixed toward white)", f -> f.lens),
