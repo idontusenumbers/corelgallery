@@ -25,12 +25,34 @@ sourceSets {
     }
 }
 
-tasks.register<JavaExec>("tool") {
+// Tools run headless with most of the machine's memory (they use every processor themselves).
+fun JavaExec.toolTask(className: String?, vararg toolArgs: Any) {
     group = "tools"
-    description = "Runs a tool from gallery.tools: -Ptool=<class name> --args=\"...\""
     classpath = sourceSets["tools"].runtimeClasspath
+    if (className != null) mainClass = "gallery.tools.$className"
+    jvmArgs("-Djava.awt.headless=true", "-XX:MaxRAMPercentage=75")
+    if (toolArgs.isNotEmpty()) args(*toolArgs)
+}
+
+tasks.register<JavaExec>("tool") {
+    description = "Runs a tool from gallery.tools: -Ptool=<class name> --args=\"...\""
+    toolTask(null)
     mainClass = providers.gradleProperty("tool").map { "gallery.tools.$it" }
-    jvmArgs("-Djava.awt.headless=true", "-Xmx2g")
+}
+
+tasks.register<JavaExec>("thumbnailCheckAll") {
+    description = "Checks that every CCX file's thumbnail draws exactly what the full decoder draws (all processors)"
+    toolTask("ThumbnailCheck", "all")
+}
+
+tasks.register<JavaExec>("regressionRecord") {
+    description = "Records checksums of every output (render, thumbnail, SVG, PDF, EPS, WMF) as the regression baseline; -Pfiles=all|N"
+    toolTask("RegressionCheck", "record", providers.gradleProperty("files").getOrElse("3000"))
+}
+
+tasks.register<JavaExec>("regressionCheck") {
+    description = "Compares every output with the regression baseline and lists what changed"
+    toolTask("RegressionCheck", "check")
 }
 
 tasks.named("build") { dependsOn("toolsClasses") }   // keep the tools compiling

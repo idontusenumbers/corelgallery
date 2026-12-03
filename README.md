@@ -67,5 +67,11 @@ Vector formats are available for vector clipart (CCX) only; photos and bitmaps c
 
 Each tool's class comment explains its arguments; STATUS.md lists them.
 
+Two checks guard changes to the decoder, renderer and exporters; they use every processor:
+
+    ./gradlew regressionRecord      # before a change: checksums of every output for 3,000 files (-Pfiles=all for all)
+    ./gradlew regressionCheck       # after it: lists every file and output (render, thumbnail, SVG, PDF, EPS, WMF) that changed
+    ./gradlew thumbnailCheckAll     # every CCX file's thumbnail must draw exactly what the full decoder draws
+
 ## License
 MIT, see [LICENSE](LICENSE). This covers the code only. Corel Gallery's artwork, keyword database and `swi32.dll` belong to Corel and are not included; the app reads them from your own discs.

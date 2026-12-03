@@ -13,6 +13,11 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Random;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Supplier;
 
 /**
  * Shared by the tools: the user's catalog (~/.corelgallery, discs as added in the app), sampling, and rendering the way
@@ -46,6 +51,49 @@ final class ToolSupport {
     }
 
     static String name(ClipartItem it) { return it.sourceName() + ":" + it.path(); }
+
+    /** The first {@code n} CCX files in a reproducible random order, or all of them when {@code n} is "all". */
+    static List<ClipartItem> ccxSample(Catalog cat, String n, long seed) {
+        List<ClipartItem> all = shuffledCcx(cat, seed);
+        return n.equalsIgnoreCase("all") ? all : all.subList(0, Math.min(all.size(), Integer.parseInt(n)));
+    }
+
+    /** Work on one file, with its thread's own state (buffers and the like), and its index in the list. */
+    interface Job<S> { void run(S state, ClipartItem item, int index) throws Exception; }
+
+    /**
+     * Runs {@code job} on every item, on all processors; each thread gets its own state from {@code perThread}.
+     * Progress goes to stderr.  An exception from one item is reported and the rest carry on; returns how many threw.
+     */
+    static <S> int parallel(List<ClipartItem> items, Supplier<S> perThread, Job<S> job) throws InterruptedException {
+        int threads = Runtime.getRuntime().availableProcessors();
+        AtomicInteger next = new AtomicInteger(), done = new AtomicInteger(), errors = new AtomicInteger();
+        long start = System.nanoTime();
+        ExecutorService pool = Executors.newFixedThreadPool(threads);
+        for (int t = 0; t < threads; t++)
+            pool.execute(() -> {
+                S state = perThread.get();
+                for (int i; (i = next.getAndIncrement()) < items.size(); ) {
+                    try {
+                        job.run(state, items.get(i), i);
+                    } catch (Exception | Error e) {
+                        errors.incrementAndGet();
+                        System.out.println("ERROR " + name(items.get(i)) + ": " + e);
+                    }
+                    int d = done.incrementAndGet();
+                    if (d % Math.max(1, items.size() / 100) == 0 || d == items.size()) {
+                        double secs = (System.nanoTime() - start) / 1e9;
+                        System.err.printf("%,d / %,d files, %.0f s, about %.0f s left%n", d, items.size(), secs,
+                                secs / d * (items.size() - d));
+                    }
+                }
+                if (state instanceof AutoCloseable c) try { c.close(); } catch (Exception ignored) { }
+            });
+        pool.shutdown();
+        pool.awaitTermination(Long.MAX_VALUE, TimeUnit.DAYS);
+        System.err.printf("%d threads, %.0f s%n", threads, (System.nanoTime() - start) / 1e9);
+        return errors.get();
+    }
 
     /** {@code d} drawn as Corel drew its previews, on white, anti-aliased. */
     static BufferedImage previewFrame(Drawing d, int w, int h) {

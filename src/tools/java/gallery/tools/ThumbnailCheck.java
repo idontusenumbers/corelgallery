@@ -5,59 +5,62 @@ import gallery.catalog.ClipartItem;
 import gallery.codec.CcxDecoder;
 import gallery.codec.CompactDrawing;
 import gallery.drawing.VectorDrawing;
-import gallery.source.Source;
 import gallery.ui.ThumbnailCache;
 
 import java.awt.image.BufferedImage;
 import java.util.Arrays;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.LongAdder;
 
 /**
  * Checks that the thumbnails' compact form ({@link CompactDrawing}) draws exactly what the full decoder draws: renders
  * both at 64, 128 and 256 px and compares every pixel.  Each compact drawing is recycled after use, so later ones are
- * built in reused (dirty) pool arrays, which this checks too.  Also reports the memory per drawing against the layout
- * used before delta encoding.
+ * built in reused (dirty) pool arrays, which this checks too.  Runs on every processor.  Also reports the memory per
+ * drawing against the layout used before delta encoding.  Exits with status 1 when any file mismatches.
  * <p>
- * Args: [files, default 3000] [seed, default 42]
+ * Args: [files, or "all"; default 3000] [seed, default 42].  {@code ./gradlew thumbnailCheckAll} checks every CCX file.
  */
 public final class ThumbnailCheck {
+    /** One thread's working state: a reusable decoder scratch. */
+    private record State(CcxDecoder.Scratch scratch) implements AutoCloseable {
+        @Override public void close() { scratch.close(); }
+    }
+
     public static void main(String[] args) throws Exception {
-        int n = args.length > 0 ? Integer.parseInt(args[0]) : 3000;
-        long seed = args.length > 1 ? Long.parseLong(args[1]) : 42;
         Catalog cat = ToolSupport.catalog();
-        Source.Buffer buf = new Source.Buffer();
-        int tested = 0, mismatches = 0, failed = 0;
-        long oldBytes = 0, held = 0, used = 0, coords = 0, coordBytes = 0;
-        try (CcxDecoder.Scratch sc = new CcxDecoder.Scratch(true)) {
-            for (ClipartItem it : ToolSupport.shuffledCcx(cat, seed)) {
-                if (tested >= n) break;
-                VectorDrawing v;
-                try { v = CcxDecoder.decode(cat.read(it)); } catch (Exception e) { failed++; continue; }
-                cat.read(it, buf);
-                CompactDrawing c = CcxDecoder.decodeCompact(buf.data, buf.length, sc);
-                long[] st = c.stats();   // held, coordinates, segments, data bytes used, shapes
-                long shapes = st[4];
-                // the layout before: short xy, byte seg, int segStart (n+1), int xyStart, Paint and Color refs,
-                // double width, boolean behind; 9 arrays
-                oldBytes += 2 * st[1] + st[2] + 4 * (shapes + 1) + 4 * shapes + 8 * shapes + 8 * shapes + shapes + 9 * 16;
-                held += st[0] + 4 * 16;
-                used += st[3] + 4 * (2 * shapes + 1) + 8 * shapes + 4 * shapes + 4 * 16;
-                coords += st[1];
-                coordBytes += st[3] - (st[2] + 3) / 4;
-                for (int size : new int[]{64, 128, 256}) {
-                    BufferedImage a = ThumbnailCache.render(v, size), b = ThumbnailCache.render(c, size);
-                    if (!Arrays.equals(a.getRGB(0, 0, size, size, null, 0, size), b.getRGB(0, 0, size, size, null, 0, size))) {
-                        mismatches++;
-                        System.out.println("MISMATCH " + ToolSupport.name(it) + " at " + size + " px");
-                    }
+        List<ClipartItem> items = ToolSupport.ccxSample(cat, args.length > 0 ? args[0] : "3000", args.length > 1 ? Long.parseLong(args[1]) : 42);
+        AtomicInteger tested = new AtomicInteger(), mismatches = new AtomicInteger(), failed = new AtomicInteger();
+        LongAdder oldBytes = new LongAdder(), held = new LongAdder(), used = new LongAdder(), coords = new LongAdder(), coordBytes = new LongAdder();
+        int errors = ToolSupport.parallel(items, () -> new State(new CcxDecoder.Scratch(true)), (st, it, i) -> {
+            byte[] d = cat.read(it);
+            VectorDrawing v;
+            try { v = CcxDecoder.decode(d); } catch (Exception e) { failed.incrementAndGet(); return; }
+            CompactDrawing c = CcxDecoder.decodeCompact(d, d.length, st.scratch());
+            long[] s = c.stats();   // held, coordinates, segments, data bytes used, shapes
+            long shapes = s[4];
+            // the layout before: short xy, byte seg, int segStart (n+1), int xyStart, Paint and Color refs,
+            // double width, boolean behind; 9 arrays
+            oldBytes.add(2 * s[1] + s[2] + 4 * (shapes + 1) + 4 * shapes + 8 * shapes + 8 * shapes + shapes + 9 * 16);
+            held.add(s[0] + 3 * 16);
+            used.add(s[3] + 4 * (2 * shapes + 1) + 8 * shapes + 3 * 16);
+            coords.add(s[1]);
+            coordBytes.add(s[3] - (s[2] + 3) / 4);
+            for (int size : new int[]{64, 128, 256}) {
+                BufferedImage a = ThumbnailCache.render(v, size), b = ThumbnailCache.render(c, size);
+                if (!Arrays.equals(a.getRGB(0, 0, size, size, null, 0, size), b.getRGB(0, 0, size, size, null, 0, size))) {
+                    mismatches.incrementAndGet();
+                    System.out.println("MISMATCH " + ToolSupport.name(it) + " at " + size + " px");
                 }
-                c.recycle();
-                tested++;
             }
-        }
-        System.out.printf("%d files (%d undecodable skipped): %d pixel mismatches%n", tested, failed, mismatches);
+            c.recycle();
+            tested.incrementAndGet();
+        });
+        int n = Math.max(1, tested.get());
+        System.out.printf("%d files (%d undecodable skipped): %d pixel mismatches, %d errors%n", tested.get(), failed.get(), mismatches.get(), errors);
         System.out.printf("per drawing: old layout %.1f KB, now %.1f KB used, %.1f KB held with pool size-class slack%n",
-                oldBytes / 1024.0 / tested, used / 1024.0 / tested, held / 1024.0 / tested);
-        System.out.printf("coordinates: %.2f bytes each (2.00 before)%n", coordBytes / (double) coords);
-        System.exit(mismatches == 0 ? 0 : 1);
+                oldBytes.sum() / 1024.0 / n, used.sum() / 1024.0 / n, held.sum() / 1024.0 / n);
+        System.out.printf("coordinates: %.2f bytes each (2.00 before)%n", coordBytes.sum() / (double) coords.sum());
+        System.exit(mismatches.get() == 0 && errors == 0 ? 0 : 1);
     }
 }

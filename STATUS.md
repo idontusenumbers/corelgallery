@@ -25,7 +25,15 @@ Last updated 2026-11-17. Development notes: design decisions, measurements and k
   - `GradientHypotheses`: scores alternative fountain rules against the previews (the evidence for the current ones).
   - `PreviewFraming`: how Corel framed the previews (fitted, centred, no margin).
   - `DiscInventory <iso folder>`: file types on the discs, incl. skipped folders; looks for reference vector files.
-  - `ThumbnailCheck`: compact thumbnail art vs the full decoder, pixel for pixel, plus memory per drawing.
+  - `ThumbnailCheck [files|all] [seed]`: compact thumbnail art vs the full decoder, pixel for pixel, plus memory per
+    drawing; on every processor.  `./gradlew thumbnailCheckAll` checks every CCX file.
+  - `RegressionCheck record [files|all] | check`: checksums of every output (render at 256 px, thumbnail at 128 px,
+    SVG, PDF, EPS, WMF) per file.  Record a baseline before a change (`./gradlew regressionRecord`, -Pfiles=all for
+    every file; stored in ~/.corelgallery/regression-baseline.tsv), check after it (`./gradlew regressionCheck`): it
+    lists each output that changed and in which files, and fails the build if any did.  Tools run with 75% of the
+    machine's memory (MaxRAMPercentage) and use every processor through `ToolSupport.parallel`. ISO reads are positional
+    (`FileChannel`), so threads read the same disc image at once: one lock per image held the full thumbnail check
+    to ~25% CPU and 127 s; now ~90% and 60 s.
   - `FeatureIndex [examples]`: the feature table below (counts and example files for every drawing feature).
   - `RecordDump <path suffix> [first] [count]`: one file's records in order (offset, size, code, first bytes), marking
     where the stream stops making sense; found the JumpAbsolute problem.
@@ -177,8 +185,9 @@ exported; Approximated = drawn, but not as CorelDRAW does; Not done = missing fr
   the previous x/y, restarting at 0 for each shape: lossless, ~1.07 B per coordinate instead of 2), `index` (per shape:
   first segment, first coordinate byte), `paint` (fill Paint + `VectorDrawing.Pen` per shape, built at
   decode time). The PathIterator decodes as it walks; one reusable Shape/PathIterator per draw.
-  ~13 KB per drawing (13.6 KB held with pool slack; old layout ~25 KB). Renders pixel-identically to `VectorDrawing` (checked on
-  3,000 random files at 64/128/256, with drawings rebuilt in recycled arrays).
+  ~13 KB per drawing (13.6 KB held with pool slack; old layout ~25 KB). Renders pixel-identically to `VectorDrawing`: every CCX file
+  (152,731; 91 more are undecodable and show their preview) at 64/128/256 px, with drawings rebuilt in recycled
+  arrays (`./gradlew thumbnailCheckAll`, 2026-12-03: 0 mismatches, 60 s on 14 threads).
 - Art array pool (`CompactDrawing.Pool`, static, 32 MB cap across types): sizes rounded up to quarter-power-of-two
   classes (≤25% slack; ~14 KB held per drawing). `ThumbnailCache.releaseArt` recycles art when its entry leaves the
   table, under `lock` and only if no render thread is busy on it; otherwise the render thread recycles it when it
