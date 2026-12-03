@@ -26,7 +26,7 @@ public final class FeatureIndex {
         final Set<Integer> codes = new HashSet<>(), fillTypes = new HashSet<>();
         final List<RawCmx.Fountain> fountains = new ArrayList<>();
         boolean outline, otherAttributes, container, lens, proc, jumpOverList, jumpOverProc, behind, undecodable;
-        boolean buttCap, squareCap, miterJoin, bevelJoin, dashed, calligraphic, arrows;
+        boolean buttCap, squareCap, miterJoin, bevelJoin, dashed, calligraphic, arrows, pantone;
         final Set<String> images = new HashSet<>();   // "1-bit", "24-bit", "8-bit palette", "in proc"
     }
 
@@ -36,13 +36,14 @@ public final class FeatureIndex {
             new Feature("Solid fill", "Done", f -> f.fillTypes.contains(1)),
             new Feature("Outline", "Done", f -> f.outline),
             new Feature("Outline drawn behind its fill", "Done", f -> f.behind),
+            new Feature("Pantone colour (colour model 1)", "Done (colours measured from the previews)", f -> f.pantone),
             new Feature("Outline with butt (flat) ends", "Done (thinner than a pixel: round)", f -> f.buttCap),
             new Feature("Outline with square ends", "Done", f -> f.squareCap),
             new Feature("Outline with mitred corners", "Done (5 degree miter limit: unverified)", f -> f.miterJoin),
             new Feature("Outline with bevelled corners", "Done", f -> f.bevelJoin),
             new Feature("Dashed outline", "Done", f -> f.dashed),
             new Feature("Calligraphic pen (nib stretched or turned)", "Done (exports: the outline as a filled shape)", f -> f.calligraphic),
-            new Feature("Arrowheads", "Done (checked against CorelDRAW exports)", f -> f.arrows),
+            new Feature("Arrowheads", "Done (checked against Corel Gallery exports)", f -> f.arrows),
             new Feature("Linear fountain fill", "Done", f -> any(f, x -> x.type() == 0)),
             new Feature("Linear fountain with edge pad", "Done", f -> any(f, x -> x.type() == 0 && x.pad() > 0)),
             new Feature("Radial fountain fill", "Done", f -> any(f, x -> x.type() == 1)),
@@ -146,6 +147,13 @@ public final class FeatureIndex {
             f.undecodable = true;
         }
         f.arrows = arrows(pg, end);
+        int rclr = chunk(pg, end, "rclr");
+        if (rclr >= 0)
+            for (int i = 0, n = RawCmx.u16(pg, rclr + 8), q = rclr + 10; i < n && q + 2 <= pg.length; i++) {
+                int model = pg[q] & 0xff;
+                if (model == 1) { f.pantone = true; break; }
+                q += 2 + (model == 5 ? 3 : 4);
+            }
         return f;
     }
 

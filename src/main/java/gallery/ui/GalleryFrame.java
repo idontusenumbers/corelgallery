@@ -3,6 +3,7 @@ package gallery.ui;
 import gallery.catalog.Catalog;
 import gallery.catalog.ClipartItem;
 import gallery.catalog.DrawingLoader;
+import gallery.codec.CcxDecoder;
 import gallery.drawing.AnimatedImage;
 import gallery.drawing.Drawing;
 import gallery.export.Exporter;
@@ -73,6 +74,7 @@ public final class GalleryFrame extends JFrame {
     public GalleryFrame(Catalog catalog) {
         super("Corel Gallery");
         this.catalog = catalog;
+        CcxDecoder.setCmykLook(savedCmykLook());
         this.thumbs = new ThumbnailCache(catalog, THUMB_DEFAULT, SwingUtilities::invokeLater, this::repaintCell);
         setDefaultCloseOperation(EXIT_ON_CLOSE);
         setSize(1200, 800);
@@ -112,6 +114,21 @@ public final class GalleryFrame extends JFrame {
         reportItem.addActionListener(e -> showReport());
         catMenu.add(reportItem);
         bar.add(catMenu);
+        JMenu viewMenu = new JMenu("View");
+        JMenu cmykMenu = new JMenu("CMYK Colours");
+        ButtonGroup cmykGroup = new ButtonGroup();
+        for (CcxDecoder.CmykLook look : CcxDecoder.CmykLook.values()) {
+            JRadioButtonMenuItem mi = new JRadioButtonMenuItem(look == CcxDecoder.CmykLook.VIEWER
+                    ? "As in the Gallery Viewer (Bright)" : "As in CorelDRAW (Print Simulation)", look == CcxDecoder.cmykLook());
+            mi.setToolTipText(look == CcxDecoder.CmykLook.VIEWER
+                    ? "CMYK colours converted simply, as Corel's own Gallery viewer showed them"
+                    : "CMYK colours as CorelDRAW showed them on screen, simulating print: more muted");
+            mi.addActionListener(e -> setCmykLook(look));
+            cmykGroup.add(mi);
+            cmykMenu.add(mi);
+        }
+        viewMenu.add(cmykMenu);
+        bar.add(viewMenu);
         setJMenuBar(bar);
 
         grid.setLayoutOrientation(JList.HORIZONTAL_WRAP);
@@ -527,6 +544,24 @@ public final class GalleryFrame extends JFrame {
                 + (hiddenDupes > 0 ? " (" + String.format("%,d", hiddenDupes) + " duplicate" + (hiddenDupes == 1 ? "" : "s") + " hidden)" : "") + "  ·  " + catalog.itemCount()
                 + " files indexed" + (catalog.webArtCount() > 0 ? "  ·  " + catalog.webArtCount() + " web-art GIFs" : "") + (catalog.hasCorelIndex() ? "  ·  Corel keywords on (" + catalog.corelKeywordCount() + ")" : ""));
         showSelected();
+    }
+
+    private static CcxDecoder.CmykLook savedCmykLook() {
+        try {
+            return CcxDecoder.CmykLook.valueOf(PREFS.get("cmykLook", CcxDecoder.CmykLook.VIEWER.name()));
+        } catch (IllegalArgumentException e) {
+            return CcxDecoder.CmykLook.VIEWER;
+        }
+    }
+
+    /** Switches the CMYK look: saved, and every vector drawing shown is decoded again. Exports follow it too. */
+    private void setCmykLook(CcxDecoder.CmykLook look) {
+        if (look == CcxDecoder.cmykLook()) return;
+        PREFS.put("cmykLook", look.name());
+        CcxDecoder.setCmykLook(look);
+        thumbs.reloadVectors();
+        showSelected();
+        if (quickLook.isVisible()) quickLook.load();
     }
 
     private void showSelected() {

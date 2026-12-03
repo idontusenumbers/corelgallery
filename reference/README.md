@@ -1,15 +1,15 @@
 # Reference renders
 
-CorelDRAW's own exports of clipart from the discs, used to check the CCX decoder against Corel's rendering (the previews
+Exports of clipart from the discs made with the original Corel Gallery viewer (not CorelDRAW; its export may not be perfect), used to check the CCX decoder against Corel's rendering (the previews
 embedded in each CCX file are only 96 px). They are Corel's artwork, so the files themselves are git-ignored and stay on
 your machine; this README is the only file here in the repository.
 
-`corel-wmf/`: WMF exports from CorelDRAW, named after the CCX file they came from.
+`corel-wmf/`: WMF (and BMP) exports from the Gallery viewer, named after the CCX file they came from.
 
 | File | Checks |
 |---|---|
 | BPX (Signs/TRAFFIC), MASK01 (AFRICA/Misc), PUPPETS (AFRICA/Tiles) | Arrowheads: size, and where the tip and the line's end go (STATUS.md, Outlines) |
-| COMPU05 (COMPUTER/CPU) | The PostScript fill (`/CircleGrid`): the WMF leaves the shape out; COMPU05.BMP, Corel's bitmap export, shows the column it lies on plain black (no grid); COMPU05.CMX, a re-export, drops the fill (and is an uncompressed CMX with 32-bit coordinates, which the decoder does not read) |
+| COMPU05 (COMPUTER/CPU) | The PostScript fill (`/CircleGrid`): the WMF leaves the shape out; COMPU05.BMP, the viewer's bitmap export, shows the column it lies on plain black (no grid; the viewer probably cannot draw PostScript fills); COMPU05.CMX, a re-export, drops the fill (and is an uncompressed CMX with 32-bit coordinates, which the decoder does not read) |
 | SKELETN2 (MEDICAL/Muscskel) | Arrow dots (pullback 0): size and centre match Corel exactly on all 11 |
 | Spec_occ-Holiday2-Holifall-SKELETN2 | The Halloween skeleton (no arrows) |
 

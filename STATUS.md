@@ -29,6 +29,10 @@ Last updated 2026-11-17. Development notes: design decisions, measurements and k
   - `FeatureIndex [examples]`: the feature table below (counts and example files for every drawing feature).
   - `RecordDump <path suffix> [first] [count]`: one file's records in order (offset, size, code, first bytes), marking
     where the stream stops making sense; found the JumpAbsolute problem.
+  - `PantoneTable`: measures the Pantone colours from the previews; its output is `gallery/codec/pantone.txt`.
+  - `ColourSamples [files] [seed]`: how the previews show each file colour (CMYK and RGB), for fitting conversions.
+  - `CmykTable <ColourSamples output>`: fits CorelDRAW's CMYK look; its output is `gallery/codec/cmyk-coreldraw.txt`.
+    (`PreviewColours`, shared by these three: one file's colours as its preview shows them, via an ID render.)
 - Packages (split 2026-11-17; dependencies only point down this list, no cycles):
   - `gallery.source`: `Source` (+ reusable `Source.Buffer`), `IsoSource`, `FolderSource` (readers).
   - `gallery.drawing`: `Drawing`, `VectorDrawing`, `AnimatedImage` (the format-neutral model).
@@ -119,13 +123,14 @@ exported; Approximated = drawn, but not as CorelDRAW does; Not done = missing fr
 | Solid fill | Done | 148,136 | `GALLERY1M11:Clipart/HOME/Housfurn/BIT0~100.CCX`<br>`GALLERY1M11:Clipart/FOOD/Fish/SALMON2.CCX`<br>`GALLERY1M13:Clipart/PEOPLE/Men/PE002854.CCX`<br>`GALLERY1M14:Clipart/Symbols/Yellow/JAPAN212.CCX`<br>`GALLERY1M13:Clipart/SPORTS/Hockey/HOCKEYG.CCX` |
 | Outline | Done | 53,453 | `GALLERY1M11:Clipart/HOME/Housfurn/BIT0~100.CCX`<br>`GALLERY1M11:Clipart/FOOD/Fish/SALMON2.CCX`<br>`GALLERY1M13:Clipart/SPORTS/Hockey/HOCKEYG.CCX`<br>`GALLERY1M13:Clipart/Spec_occ/Holiday2/Holichrs/R09.CCX`<br>`GALLERY1M12:clipart/Police/TRAFFIC/Vehicles/2vcsp2db.CCX` |
 | Outline drawn behind its fill | Done | 15,733 | `GALLERY1M11:Clipart/Maps/EUROPE/Spain9.CCX`<br>`GALLERY1M11:Clipart/FOOD/Food2/FOOD293.CCX`<br>`GALLERY1M10:Clipart/Char_set/Fancy/FANCY022.CCX`<br>`GALLERY1M12:clipart/Misc/COOPER1/ANIMALS/POKCAT6.CCX`<br>`GALLERY1M09:Clipart/Asia/ASIAPPL/CBOY1.CCX` |
+| Pantone colour (colour model 1) | Done (colours measured from the previews) | 118 | `GALLERY1M13:Clipart/Signs/TRAFFIC/DPX.CCX`<br>`GALLERY1M13:Clipart/SPORTS/Individl/ROLL3.CCX`<br>`GALLERY1M13:Clipart/SPORTS/Water/SURFER.CCX`<br>`GALLERY1M11:Clipart/INDUSTRY/FORKLFT2.CCX`<br>`GALLERY1M13:Clipart/SPACE/Shuttles/COLUMBAC.CCX` |
 | Outline with butt (flat) ends | Done (thinner than a pixel: round) | 49,098 | `GALLERY1M11:Clipart/HOME/Housfurn/BIT0~100.CCX`<br>`GALLERY1M11:Clipart/FOOD/Fish/SALMON2.CCX`<br>`GALLERY1M13:Clipart/SPORTS/Hockey/HOCKEYG.CCX`<br>`GALLERY1M13:Clipart/Spec_occ/Holiday2/Holichrs/R09.CCX`<br>`GALLERY1M12:clipart/Police/TRAFFIC/Vehicles/2vcsp2db.CCX` |
 | Outline with square ends | Done | 628 | `GALLERY1M13:Clipart/Spec_occ/Christma/SKIER1.CCX`<br>`GALLERY1M13:Clipart/Prehist/Dinosaur/DINO_EGG.CCX`<br>`GALLERY1M10:Clipart/Crests/EUROPE/TIROL.CCX`<br>`GALLERY1M10:Clipart/Fam_tree/Animals/Ln_Demi.CCX`<br>`GALLERY1M10:Clipart/Charts/BOTTLES.CCX` |
 | Outline with mitred corners | Done (5 degree miter limit: unverified) | 44,336 | `GALLERY1M11:Clipart/HOME/Housfurn/BIT0~100.CCX`<br>`GALLERY1M11:Clipart/FOOD/Fish/SALMON2.CCX`<br>`GALLERY1M13:Clipart/SPORTS/Hockey/HOCKEYG.CCX`<br>`GALLERY1M13:Clipart/Spec_occ/Holiday2/Holichrs/R09.CCX`<br>`GALLERY1M12:clipart/Police/TRAFFIC/Vehicles/2vcsp2db.CCX` |
 | Outline with bevelled corners | Done | 5,284 | `GALLERY1M10:Clipart/Charts/TRAINGRF.CCX`<br>`GALLERY1M10:Clipart/Char_set/Fancy/FANCY022.CCX`<br>`GALLERY1M11:Clipart/Insects/Flying/FLYIN002.CCX`<br>`GALLERY1M13:Clipart/SPORTS/Individl/matador1.CCX`<br>`GALLERY1M13:Clipart/PEOPLE/MISC/MISC0022.CCX` |
 | Dashed outline | Done | 617 | `GALLERY1M11:Clipart/Maps/MIDEAST/Yemen9.CCX`<br>`GALLERY1M11:Clipart/Maps/USA/KANSASCY.CCX`<br>`GALLERY1M10:Clipart/Charts/CARC.CCX`<br>`GALLERY1M11:Clipart/Maps/EUROPE/BALTCSEA.CCX`<br>`GALLERY1M10:Clipart/Dental/Teeth/CROWN.CCX` |
 | Calligraphic pen (nib stretched or turned) | Done (exports: the outline as a filled shape) | 2,198 | `GALLERY1M09:Clipart/Awards/Ribbons/SYMB531.CCX`<br>`GALLERY1M13:Clipart/PEOPLE/Humorous/HUMOR188.CCX`<br>`GALLERY1M10:Clipart/Char_set/Medievl0/MCR.ccx`<br>`GALLERY1M13:Clipart/PEOPLE/Bus_men/MANFRONT.CCX`<br>`GALLERY1M09:Clipart/Animals/Wild/WEASEL.CCX` |
-| Arrowheads | Done (checked against CorelDRAW exports) | 101 | `GALLERY1M10:Clipart/Charts/CLOCKS.CCX`<br>`GALLERY1M13:Clipart/Signs/TRAFFIC/DPX.CCX`<br>`GALLERY1M11:Clipart/MEDICAL/Endocrin/PANCREA3.CCX`<br>`GALLERY1M13:Clipart/PEOPLE/Bus_men/BOSSBACK.CCX`<br>`GALLERY1M11:Clipart/MEDICAL/Muscskel/cranium2.CCX` |
+| Arrowheads | Done (checked against Corel Gallery exports) | 101 | `GALLERY1M10:Clipart/Charts/CLOCKS.CCX`<br>`GALLERY1M13:Clipart/Signs/TRAFFIC/DPX.CCX`<br>`GALLERY1M11:Clipart/MEDICAL/Endocrin/PANCREA3.CCX`<br>`GALLERY1M13:Clipart/PEOPLE/Bus_men/BOSSBACK.CCX`<br>`GALLERY1M11:Clipart/MEDICAL/Muscskel/cranium2.CCX` |
 | Linear fountain fill | Done | 3,607 | `GALLERY1M10:Clipart/Char_set/Fancy/FANCY022.CCX`<br>`GALLERY1M11:Clipart/Insects/Flying/FLYIN002.CCX`<br>`GALLERY1M13:Clipart/SPORTS/Individl/matador1.CCX`<br>`GALLERY1M13:Clipart/PEOPLE/MISC/MISC0022.CCX`<br>`GALLERY1M10:Clipart/COMMUNIC/Hands/HANDS067.CCX` |
 | Linear fountain with edge pad | Done | 988 | `GALLERY1M10:Clipart/Charts/CARC.CCX`<br>`GALLERY1M14:Clipart/TRANSPOR/Vans/EU_VAN4.CCX`<br>`GALLERY1M10:Clipart/BORDERS/FRAMES/FRAME082.CCX`<br>`GALLERY1M14:Clipart/TRANSPOR/Misc/SUBMRIN2.CCX`<br>`GALLERY1M11:Clipart/Office/Supplies/STUFF080.CCX` |
 | Radial fountain fill | Done | 755 | `GALLERY1M13:Clipart/PEOPLE/MISC/MISC0022.CCX`<br>`GALLERY1M10:Clipart/Designs/DECOR4.CCX`<br>`GALLERY1M09:Clipart/Birds/Watrfowl/ALBATRST.CCX`<br>`GALLERY1M09:Clipart/Birds/Songbrds/BACHWARB.CCX`<br>`GALLERY1M13:Clipart/SPORTS/Cycling/BIKE0009.CCX` |
@@ -231,7 +236,8 @@ BIRD669, CORALRFF, OWL_MOON, romn0017): mean abs diff 1.3–3.5 of 255. File = R
 1. Path node types: 0x00 move, 0x40 line, 0xC0 control, 0x80 curve end; a cubic is C0, C0, 80.
 2. Pens: rpen with flags&2 carry a 2x3 matrix (width scaled by sqrt|det|) and the outline is painted BEHIND the fill;
    flags 1 pens are centred over the fill.
-3. CMYK->RGB: R = 255*(1−C−K), clamped at 0.
+3. CMYK->RGB: R = 255*(1−C−K), clamped at 0: the Gallery viewer's look, the default. CorelDRAW showed CMYK
+   differently (View > CMYK Colours offers both; see Colour models).
 4. 'proc' chunks (EASTEG02, disc 9 Clipart/AFRICA/Eastereg) hold the real shapes; decoder descends into them and frames
    by the union of item bounds. Untested how many files use proc.
 5. -111 JumpAbsolute (226 files, 366 jumps; fixed 2026-12-02): u32 file offset counted from the 'pack' chunk's own header
@@ -358,6 +364,37 @@ pixel, 1,024-entry colour table). Exports: conical has no equivalent in SVG/PDF/
 Python/unicorn oracle on 9 samples; ~0.4–0.6 s per photo. Output RGB top-down, stride rounded to 4 (all samples 384x256, so
 odd widths untested). A pure algorithm port stays optional.
 
+## Colour models
+'rclr': u16 n, then per colour u8 model, u8 palette, values. Models on the discs (20,000-file census): 5 RGB (3 bytes,
+13,171 files), 2 CMYK percent (4 bytes, 6,540), 3 CMYK 0-255 (4 bytes, 596), 1 Pantone (u16 number, u16 tint %; 118
+files, 201 numbers).
+Model 6 HSB (9 colours in 7 files, mostly FOOD/MENUS backgrounds): u16 hue (degrees), u8 saturation, u8 brightness,
+converted as libcdr does; they were read as CMYK (nearly black). Those 7 files: 59.7 -> 9.9 against the previews.
+Model 3 scale (fixed 2026-12-03): the decoder used to pick percent or 0-255 per colour by its values, so a model-3
+colour with every value at most 100 was read as percent: 10,857 colours in 2,641 files (e.g. 0/0/0/60 as 60% black,
+not 24%). Model 3 is now 0-255 whenever any model-3 value in the file is over 100; in 300 such files 233 match the
+previews better, 35 worse (broken previews: navy silhouettes), 17.65 -> 15.27. A file with no model-3 value over 100
+is read as percent (Tako: its black outlines would otherwise be 39% grey; its preview is broken).
+CMYK looks (View > CMYK Colours, saved; thumbnails, preview, Quick Look, copy and exports follow it):
+- Gallery viewer (default): R = 255*(1−C−K), as the viewer's own exports (COMPU05.BMP: 100/25/0/0 -> 0,191,255).
+- CorelDRAW: as its previews show CMYK relative to RGB. CorelDRAW drew them soft-proofed (the viewer's profiles.ccm
+  names "Kodak SWOP Proofer CMYK - Coated Stock" on a gamma 2.2 monitor), so even RGB colours are altered in the
+  previews (pure red -> 222,47,43; black -> 23,23,23). `ColourSamples` measured 1,227 CMYK and 7,360 RGB colours over
+  8,000 files; `CmykTable` fits RGB->preview (5^3 grid) and CMYK->preview (4^4 grid with nodes at 0, .15, .5, 1: light
+  tints drop fast) and stores, on a 9^4 grid, the CMYK preview colour mapped back through the RGB tone curve per
+  channel (a full 3-D inverse amplified noise near black and turned 100% black brown). Held-out CMYK error 12.8 vs
+  32.2 for the viewer's formula; real profiles do worse (Apple Generic CMYK 13.9, Adobe SWOP 19.6, GRACoL 19.9).
+  Results: 100C -> 0,145,234; 100C 100M -> 37,0,112; 100M 100Y -> 229,37,3; 100K -> 18,10,5 (SWOP's black is warm). libcdr converts Pantone through an RGB table indexed by the number, but its entries sit at
+unrelated numbers for this clipart (no shift fits: median error 66 of 255, while most measured colours have a near
+twin elsewhere in its table), and the discs carry only the Hexachrome palette (`Gallery/Programs/pantone.hex`, Lab +
+6 inks, numbered differently again). So `pantone.txt` holds colours measured from Corel's own previews by the
+`PantoneTable` tool: 148 numbers (80 from interior pixels, the rest from edge pixels of small shapes); a missing
+number takes a listed one at most 2 away (neighbours are similar: mean difference 53 against 85 for random pairs),
+else grey. What stays unmeasured is mostly hidden (about 100 fills, 80 outlines, 66 gradient stops over all files).
+Against the previews (118 files): 20.6 read as CMYK -> 18.1 with libcdr's table -> 13.6 measured; by eye VOLYBALL's
+pale yellow, Trad-a14's brown gong, SHIELD's dark green and 1ELF's maroon now match (libcdr's table gave green,
+black, grey and green). The fit is to the same previews it is scored on, so the score is not independent evidence.
+
 ## Outlines: caps, joins, dashes, calligraphic pens, arrowheads
 Layouts as libcdr reads them. 'rotl' (outlines): u16 n, then 6 u16 refs each (line style, screen, colour, arrowheads,
 pen, dash). 'rott' (line styles): u8 spec (1 none, 2 solid, 4 dashed, 0x20 scales with the object), u8 caps (low
@@ -371,7 +408,7 @@ otherwise the pen is calligraphic and strokes in nib space (the stroked outline 
 Miter limit: 5 degrees (1/sin 2.5 = 22.9), unverified: the previews score 5, 15, 30 and 45 degrees within 0.01. Lines
 thinner than the smallest visible width are drawn with round ends and corners, as Corel's (and Windows') one-pixel
 pens draw them: with butt ends these scored worse against the previews (changed files 12.99 -> 12.93).
-Arrowheads (checked against CorelDRAW's own WMF exports in `reference/corel-wmf`, see reference/README.md): closed
+Arrowheads (checked against WMF exports from the original Corel Gallery viewer in `reference/corel-wmf`, see reference/README.md): closed
 parts filled, open parts stroked; scale as libcdr: 1000 arrow units = 2 x line width, the width at least 0.028 inch
 (matches Corel to the unit in BPX, MASK01 and MASK01's scaled pen). Placement: CorelDRAW shortens the line by sliding
 each arrowed end node back along its direction by the pullback, the tip at the old node; when an end has not that
@@ -391,8 +428,12 @@ the app.
   BeginProcedure / -18 EndSection (proc markers); -22/-23 Begin/EndEmbedded (13 files) only ever wrap the art inside a
   full-colour pattern's tile proc (payload always 01 00 00 00 00 00 00 00; 303 shapes, 18 groups, 1 bitmap), which is
   drawn as the tile; PostScript fills (fill type 6, 1 shape, COMPU05's /CircleGrid with 12 12 12 40 40: outline only).
-  CorelDRAW's own WMF export of COMPU05 leaves that shape out entirely; it lies on a black column, so ours (a black
-  outline on black) looks the same, and Corel's bitmap export of it shows that column plain black too. See the feature table for examples of each. .cdr/.wmf/.emf input.
+  The Gallery viewer's WMF export of COMPU05 leaves that shape out entirely; it lies on a black column, so ours (a black
+  outline on black) looks the same, and the viewer's bitmap export shows that column plain black too. The viewer
+  probably cannot draw PostScript fills at all, so what CorelDRAW would print is still unknown. See the feature table for examples of each. .cdr/.wmf/.emf input.
+- PostScript fill seen in a preview: COMPU05's preview shows the /CircleGrid column as black with a fine dot grid,
+  so CorelDRAW drew it; 96 px is too coarse to reproduce it from.
+- Uncompressed CMX with 32-bit coordinates (RIFF 'CMX1', as the Gallery viewer re-exports): not read; none on the discs.
 - Untested: portrait/odd-width WI.
 - Possible follow-ups: multi-select copy/export; copy as SVG text; more duplicate recall for differently named files;
   per-folder "hide duplicates" explanation in UI.

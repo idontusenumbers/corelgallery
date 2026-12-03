@@ -96,6 +96,33 @@ final class RawCmx {
         }
     }
 
+    /**
+     * The colour table ('rclr', after the page block): per colour {model, palette, values...}, the values as stored
+     * (model 5 RGB: 3 bytes; 1 Pantone: u16 number, u16 tint; others: 4 bytes, CMYK for models 2 and 3).  Empty if
+     * there is none.
+     */
+    static List<int[]> colourTable(byte[] page) {
+        List<int[]> out = new ArrayList<>();
+        int from = (int) Math.min(page.length, u32(page, 4) + 8);
+        for (int p = from; p + 10 <= page.length; ) {
+            long len = u32(page, p + 4);
+            boolean list = page[p] == 'L' && page[p + 1] == 'I' && page[p + 2] == 'S' && page[p + 3] == 'T';
+            if (page[p] == 'r' && page[p + 1] == 'c' && page[p + 2] == 'l' && page[p + 3] == 'r') {
+                int n = u16(page, p + 8), q = p + 10;
+                for (int i = 0; i < n && q + 2 <= page.length; i++) {
+                    int model = page[q] & 0xff, pal = page[q + 1] & 0xff;
+                    if (model == 5 && q + 5 <= page.length) out.add(new int[]{model, pal, page[q + 2] & 0xff, page[q + 3] & 0xff, page[q + 4] & 0xff});
+                    else if (model == 1 && q + 6 <= page.length) out.add(new int[]{model, pal, u16(page, q + 2), u16(page, q + 4)});
+                    else if (q + 6 <= page.length) out.add(new int[]{model, pal, page[q + 2] & 0xff, page[q + 3] & 0xff, page[q + 4] & 0xff, page[q + 5] & 0xff});
+                    q += 2 + (model == 5 ? 3 : 4);
+                }
+                return out;
+            }
+            p += list ? 12 : 8 + (int) (len + (len & 1));
+        }
+        return out;
+    }
+
     /** The fountain fills of the page's PolyCurve records (code -67), in drawing order. */
     static List<Fountain> fountains(byte[] page) {
         List<Fountain> out = new ArrayList<>();

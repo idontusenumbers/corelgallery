@@ -185,9 +185,129 @@ public final class CcxDecoder {
 
     // ------------------------------------------------------------------ resource tables
 
+    private static int[] pantones;
+
+    /**
+     * A Pantone colour: its number's RGB from the table measured from Corel's previews (resource pantone.txt; a number
+     * not in it takes a listed one at most 2 away, as neighbouring numbers are similar colours, else grey), mixed with
+     * white by the tint (percent).  CorelDRAW numbers its Pantone palette differently from libcdr's table, and the
+     * discs carry only the Hexachrome palette, so the colours were measured: see STATUS.md.
+     */
+    private static int pantone(int number, int tint) {
+        int[] table = pantoneTable();
+        int rgb = 0x808080;
+        for (int d = 0; d <= 2; d++) {
+            if (number - d >= 0 && number - d < table.length && table[number - d] >= 0) { rgb = table[number - d]; break; }
+            if (number + d < table.length && table[number + d] >= 0) { rgb = table[number + d]; break; }
+        }
+        double a = Math.min(100, tint) / 100.0;
+        int r = (int) Math.round(255 * (1 - a) + (rgb >> 16 & 255) * a);
+        int g = (int) Math.round(255 * (1 - a) + (rgb >> 8 & 255) * a);
+        int b = (int) Math.round(255 * (1 - a) + (rgb & 255) * a);
+        return r << 16 | g << 8 | b;
+    }
+
+    /** Pantone number -> RGB, -1 where the table has none. */
+    private static synchronized int[] pantoneTable() {
+        if (pantones != null) return pantones;
+        List<Integer> rows = new ArrayList<>();
+        try (var in = CcxDecoder.class.getResourceAsStream("pantone.txt")) {
+            if (in != null)
+                for (String line : new String(in.readAllBytes(), java.nio.charset.StandardCharsets.US_ASCII).split("\n")) {
+                    if (line.isBlank() || line.startsWith("#")) continue;
+                    String[] f = line.trim().split(" ");
+                    int i = Integer.parseInt(f[0]);
+                    while (rows.size() <= i) rows.add(-1);
+                    rows.set(i, Integer.parseInt(f[1], 16));
+                }
+        } catch (IOException e) {
+            // no table: Pantone colours are grey at their tints
+        }
+        return pantones = rows.stream().mapToInt(Integer::intValue).toArray();
+    }
+
+    /** How CMYK colours become RGB: two looks of Corel's own, which disagree (see STATUS.md, Colour models). */
+    public enum CmykLook {
+        /** As the Gallery viewer drew them: R = 255 * (1 - C - K), bright and saturated (Corel's exports agree). */
+        VIEWER,
+        /** As CorelDRAW drew them, simulating SWOP print: more muted (100C 100M is deep purple, not pure blue). */
+        CORELDRAW
+    }
+
+    private static volatile CmykLook cmykLook = CmykLook.VIEWER;
+    private static int[] corelCmyk;   // CorelDRAW's look: a 9^4 grid, C slowest, from cmyk-coreldraw.txt
+
+    /** Sets the CMYK look for every decode from now on (drawings already decoded keep theirs). */
+    public static void setCmykLook(CmykLook look) { cmykLook = look == null ? CmykLook.VIEWER : look; }
+
+    public static CmykLook cmykLook() { return cmykLook; }
+
+    private static synchronized int[] corelCmykTable() {
+        if (corelCmyk != null) return corelCmyk;
+        int[] t = new int[9 * 9 * 9 * 9];
+        int n = 0;
+        try (var in = CcxDecoder.class.getResourceAsStream("cmyk-coreldraw.txt")) {
+            if (in != null)
+                for (String line : new String(in.readAllBytes(), java.nio.charset.StandardCharsets.US_ASCII).split("\n")) {
+                    if (line.isBlank() || line.startsWith("#")) continue;
+                    for (String v : line.trim().split(" ")) if (n < t.length) t[n++] = Integer.parseInt(v, 16);
+                }
+        } catch (IOException e) {
+            n = 0;
+        }
+        return corelCmyk = n == t.length ? t : new int[0];
+    }
+
+    /** CorelDRAW's look: the grid interpolated multilinearly at (c, m, y, k), each 0..1; -1 without the table. */
+    private static int corelCmyk(double c, double m, double y, double k) {
+        int[] t = corelCmykTable();
+        if (t.length == 0) return -1;
+        double[] v = {c, m, y, k};
+        int[] i0 = new int[4];
+        double[] fr = new double[4];
+        for (int a = 0; a < 4; a++) {
+            double p = Math.min(1, Math.max(0, v[a])) * 8;
+            i0[a] = Math.min(7, (int) p);
+            fr[a] = p - i0[a];
+        }
+        double r = 0, g = 0, b = 0;
+        for (int corner = 0; corner < 16; corner++) {
+            double w = 1;
+            int node = 0;
+            for (int a = 0; a < 4; a++) {
+                int bit = corner >> (3 - a) & 1;
+                w *= bit == 1 ? fr[a] : 1 - fr[a];
+                node = node * 9 + i0[a] + bit;
+            }
+            if (w == 0) continue;
+            int rgb = t[node];
+            r += w * (rgb >> 16 & 255);
+            g += w * (rgb >> 8 & 255);
+            b += w * (rgb & 255);
+        }
+        return (int) Math.round(r) << 16 | (int) Math.round(g) << 8 | (int) Math.round(b);
+    }
+
+    /** An HSB colour (9 on the discs), as libcdr converts it: hue in degrees, saturation and brightness 0..255. */
+    private static int hsb(int hue, int sat, int bri) {
+        double h = hue % 360, s = sat / 255.0, v = bri / 255.0;
+        double r, g, b;   // each channel's share of the pure hue
+        if (h < 120) { r = (120 - h) / 60; g = h / 60; b = 0; }
+        else if (h < 240) { r = 0; g = (240 - h) / 60; b = (h - 120) / 60; }
+        else { r = (h - 240) / 60; g = 0; b = (360 - h) / 60; }
+        int rr = (int) Math.round(255 * (1 - s + s * Math.min(1, r)) * v);
+        int gg = (int) Math.round(255 * (1 - s + s * Math.min(1, g)) * v);
+        int bb = (int) Math.round(255 * (1 - s + s * Math.min(1, b)) * v);
+        return Math.min(255, rr) << 16 | Math.min(255, gg) << 8 | Math.min(255, bb);
+    }
+
     private static int cmyk(int c, int m, int y, int k, int max) {
         double cc = Math.min(1, (double) c / max), mm = Math.min(1, (double) m / max);
         double yy = Math.min(1, (double) y / max), kk = Math.min(1, (double) k / max);
+        if (cmykLook == CmykLook.CORELDRAW) {
+            int rgb = corelCmyk(cc, mm, yy, kk);
+            if (rgb >= 0) return rgb;
+        }
         // Corel's own conversion adds the black instead of multiplying: R = 255 * (1 - C - K), verified against its exports
         int r = (int) Math.round(255 * Math.max(0, 1 - cc - kk));
         int g = (int) Math.round(255 * Math.max(0, 1 - mm - kk));
@@ -200,6 +320,14 @@ public final class CcxDecoder {
         int end = tc.dataOff() + tc.len();
         int n = u16(t, tc.dataOff()), q = tc.dataOff() + 2;
         int[] out = new int[n];
+        // model 3 is CMYK 0..255, but a few files hold percentages under it (Tako: black outlines would be 39% grey);
+        // only a value over 100 proves the 0..255 scale, so a file with none is read as percent
+        boolean scale255 = false;
+        for (int i = 0, p = q; i < n && p + 6 <= end; i++) {
+            int md = t[p] & 0xff;
+            if (md == 3) for (int j = 0; j < 4; j++) scale255 |= (t[p + 2 + j] & 0xff) > 100;
+            p += 2 + (md == 5 ? 3 : 4);
+        }
         for (int i = 0; i < n; i++) {
             if (q + 2 > end) throw new IOException("Truncated colour table");
             int model = t[q] & 0xff;
@@ -208,16 +336,35 @@ public final class CcxDecoder {
                 if (q + 3 > end) throw new IOException("Truncated colour table");
                 out[i] = (t[q] & 0xff) << 16 | (t[q + 1] & 0xff) << 8 | (t[q + 2] & 0xff);
                 q += 3;
-            } else {                                     // 1,2,3: four-component CMYK (percent, or 0..255)
+            } else if (model == 1) {   // Pantone: u16 number, u16 tint (%)
+                if (q + 4 > end) throw new IOException("Truncated colour table");
+                out[i] = pantone(u16(t, q), u16(t, q + 2));
+                q += 4;
+            } else if (model == 6) {   // HSB: u16 hue (degrees), u8 saturation, u8 brightness
+                if (q + 4 > end) throw new IOException("Truncated colour table");
+                out[i] = hsb(u16(t, q), t[q + 2] & 0xff, t[q + 3] & 0xff);
+                q += 4;
+            } else {                                     // 2: CMYK percent; 3: CMYK 0..255
                 if (q + 4 > end) throw new IOException("Truncated colour table");
                 int c = t[q] & 0xff, m = t[q + 1] & 0xff, y = t[q + 2] & 0xff, k = t[q + 3] & 0xff;
-                int max = Math.max(Math.max(c, m), Math.max(y, k)) <= 100 ? 100 : 255;
-                out[i] = cmyk(c, m, y, k, max);
+                out[i] = cmyk(c, m, y, k, model == 3 && scale255 ? 255 : 100);
                 q += 4;
             }
         }
+        if (colourProbe) for (int i = 0; i < n; i++) out[i] = COLOUR_PROBE | Math.min(i, 0xFFFFF);
         return out;
     }
+
+    /** The marker bit set on every colour while {@link #setColourProbe} is on; the low 20 bits are the 'rclr' index (0-based). */
+    public static final int COLOUR_PROBE = 0x1000000;
+    private static volatile boolean colourProbe;
+
+    /**
+     * For the colour-measuring tools only: while on, every colour decodes as {@link #COLOUR_PROBE} | its index in the
+     * file's colour table, so a tool can tell which shapes carry which table entry (and read the entry itself).
+     * Rendering such a drawing is meaningless; read the markers from the items.
+     */
+    public static void setColourProbe(boolean on) { colourProbe = on; }
 
     private static int u16Or0(byte[] t, Chunk c) { return c == null || c.len() < 2 ? 0 : u16(t, c.dataOff()); }
 
@@ -1067,7 +1214,7 @@ public final class CcxDecoder {
         // CorelDRAW shortens the line by sliding each arrowed end node back along its direction, the arrow's tip at the
         // old node; when an end has not that much room (its neighbouring point is nearer than the pullback, or the two
         // pullbacks of a single segment overlap), the line is kept whole and the arrows are pushed out by the pullback
-        // instead (checked against CorelDRAW's WMF exports of BPX, MASK01 and PUPPETS)
+        // instead (checked against the Corel Gallery viewer's WMF exports of BPX, MASK01 and PUPPETS)
         double ps = ar[0] == null ? 0 : ar[0].pullback() * k, pe = ar[1] == null ? 0 : ar[1].pullback() * k;
         double[] es = ar[0] == null ? null : end(segs, true), ee = ar[1] == null ? null : end(segs, false);
         if (es == null && ee == null) { sink.shape(tmp.items.get(0).path(), fill, pen); return; }

@@ -59,6 +59,7 @@ public final class ThumbnailCache {
         BufferedImage img;
 
         volatile Drawing art;
+        volatile int artGen;            // vectorGen the art was decoded under
         volatile boolean wantRaster;
         volatile int imgSize;           // size img was drawn at; 0 = no raster
         volatile boolean live = true;   // still in the table
@@ -72,6 +73,7 @@ public final class ThumbnailCache {
     private final Executor ui;
     private final Consumer<ClipartItem> onRendered;
     private volatile int size;          // raster size in device pixels
+    private volatile int vectorGen;     // bumped when vector art must be decoded again (a colour setting changed)
     private volatile double scale = 1;  // device pixels per logical pixel (2 on Retina screens)
 
     // UI thread only
@@ -175,6 +177,19 @@ public final class ThumbnailCache {
         e.imgSize = 0;
     }
 
+    /**
+     * UI thread.  Decodes the vector art again (for a changed decoder setting, such as the CMYK look) and redraws its
+     * thumbnails; the old ones stay up until the new ones are ready.
+     */
+    public void reloadVectors() {
+        vectorGen++;
+        synchronized (lock) {
+            cursor = 0;
+            urgent.clear();
+            lock.notifyAll();
+        }
+    }
+
     /** UI thread.  Empties the window: nothing is prepared and everything is dropped. */
     public void clearQueue() { setWindow(List.of(), 0, List.of(), 0); }
 
@@ -203,12 +218,17 @@ public final class ThumbnailCache {
     // ------------------------------------------------------------ render threads
 
     private boolean needsWork(Entry e) {
-        return e.live && !e.busy && (!usable(e.art) || e.wantRaster && !e.rasterPending && e.imgSize != size);
+        return e.live && !e.busy && (!usable(e) || e.wantRaster && !e.rasterPending && e.imgSize != size);
     }
 
-    /** False for missing art, and for a bitmap shrunk for a smaller size than the current one (it would be enlarged). */
-    private boolean usable(Drawing art) {
-        return art != null && !(art instanceof Bitmap b && b.reduced && b.longest < target(size, scale));
+    /**
+     * False for missing art, for a bitmap shrunk for a smaller size than the current one (it would be enlarged), and
+     * for vector art decoded before the last {@link #reloadVectors}.
+     */
+    private boolean usable(Entry e) {
+        Drawing art = e.art;
+        return art != null && !(art instanceof Bitmap b && b.reduced && b.longest < target(size, scale))
+                && !(art instanceof CompactDrawing && e.artGen != vectorGen);
     }
 
     /** The next entry to work on (marked busy): painted ones first, then the window in order. */
@@ -235,10 +255,18 @@ public final class ThumbnailCache {
                 Entry e = next();
                 try {
                     Drawing art = e.art;
-                    if (!usable(art)) e.art = art = load(e.item, buf, scratch);
+                    boolean reloaded = false;
+                    if (!usable(e)) {
+                        int g = vectorGen;
+                        Drawing old = art;
+                        e.art = art = load(e.item, buf, scratch);
+                        e.artGen = g;
+                        reloaded = old != null;
+                        if (old instanceof CompactDrawing c) c.recycle();   // only this (busy) thread holds it
+                    }
                     int sz = size;
                     double sc = scale;
-                    if (e.live && e.wantRaster && e.imgSize != sz) {
+                    if (e.live && e.wantRaster && (e.imgSize != sz || reloaded)) {
                         BufferedImage img = take(sz);
                         paint(art, img, sz, sc);
                         synchronized (lock) { e.rasterPending = true; }
