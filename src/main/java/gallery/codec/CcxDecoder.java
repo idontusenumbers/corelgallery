@@ -297,7 +297,7 @@ public final class CcxDecoder {
         }
 
         Rectangle2D[] pageBox = new Rectangle2D[2];   // [1] set when a proc chunk was expanded
-        records(page, 8, psz, cols, outlinePens, sink, pageBox, 0, jumpBase(top));
+        records(new Ctx(page, psz, plen, jumpBase(top), cols, outlinePens), 8, psz, sink, pageBox, 0);
         Rectangle2D box = pageBox[0];
         if (box == null || box.getWidth() <= 0 || box.getHeight() <= 0 || pageBox[1] != null) {
             Rectangle2D u = sink.contentBounds();
@@ -319,15 +319,110 @@ public final class CcxDecoder {
         return page == null ? 0 : page.dataOff() - 8L;
     }
 
+    /**
+     * What the record walk needs: the page block, its colour and outline tables, and the index tables ('ixtl' bitmaps,
+     * 'ixpc' procedures, 'ixef' embedded files) through which pattern and texture fills find their tiles.  Offsets in the
+     * index tables are file offsets, counted from {@code base} as JumpAbsolute targets are.
+     */
+    private static final class Ctx {
+        final byte[] page;
+        final int psz, plen;
+        final long base;
+        final int[] cols;
+        final VectorDrawing.Pen[] pens;
+        long[] bitmaps = {}, procs = {}, files = {};
+        /** Tiles' places in the page block: the procs (and bitmaps inside procs) that pattern fills use, not drawn in place. */
+        final List<Integer> claimed = new ArrayList<>();
+        /** Above 0 while a vector tile's own art is read: bitmaps in it are part of the tile. */
+        int tileArt;
+
+        Ctx(byte[] page, int psz, int plen, long base, int[] cols, VectorDrawing.Pen[] pens) {
+            this.page = page;
+            this.psz = psz;
+            this.plen = plen;
+            this.base = base;
+            this.cols = cols;
+            this.pens = pens;
+            for (Chunk c : chunks(page, psz + (psz & 1), plen)) {
+                int o = c.dataOff();
+                if (!c.tag().equals("LIST") || c.len() < 4 || page[o] != 'i' || page[o + 1] != 'n' || page[o + 2] != 'd' || page[o + 3] != 'x') continue;
+                for (Chunk t : chunks(page, o + 4, o + c.len())) {
+                    int b = t.dataOff(), n = t.len() >= 2 ? u16(page, b) : 0;
+                    switch (t.tag()) {
+                        case "ixtl" -> {   // u16 n, u16 type, n x u32 offset; type 5 = bitmaps
+                            if (t.len() >= 4 + 4L * n && u16(page, b + 2) == 5) bitmaps = offsets(b + 4, n, 4, 0);
+                        }
+                        case "ixpc" -> { if (t.len() >= 2 + 8L * n) procs = offsets(b + 2, n, 8, 4); }   // n x (u32, u32 offset)
+                        case "ixef" -> { if (t.len() >= 2 + 6L * n) files = offsets(b + 2, n, 6, 0); }   // n x (u32 offset, u16 type)
+                        default -> { }
+                    }
+                }
+            }
+        }
+
+        private long[] offsets(int from, int n, int stride, int at) {
+            long[] o = new long[n];
+            for (int i = 0; i < n; i++) o[i] = u32(page, from + stride * i + at);
+            return o;
+        }
+
+        /** Where entry {@code id} (1-based) of an index table is in the page block, or -1. */
+        int at(long[] table, int id) {
+            if (id < 1 || id > table.length) return -1;
+            long p = table[id - 1] - base;
+            return p >= 0 && p + 8 <= plen ? (int) p : -1;
+        }
+
+        /** True when a pattern fill uses something in page[from, to). */
+        boolean claims(int from, int to) {
+            for (int t : claimed) if (t >= from && t < to) return true;
+            return false;
+        }
+
+        /**
+         * The tile of a pattern or texture fill, or null.  7/8: a 1-bit bitmap ('ixtl'), clear bits {@code fg}, set
+         * bits {@code bg} (as libcdr); 9/11: a bitmap ('ixef'); 10: vector art, a procedure ('ixpc') cut to {@code src}.
+         */
+        VectorDrawing.Tile tile(int type, int id, int w, int h, double ox, double oy, int fg, int bg, Rectangle2D src, int depth) {
+            if (w < 0 || h < 0 || depth > 3) return null;   // 0 x 0: one tile stretched over the shape
+            try {
+                if (type == 7 || type == 8) {
+                    BufferedImage img = riImage(page, at(bitmaps, id), plen, bg, fg);
+                    return img == null ? null : new VectorDrawing.Tile(img, null, null, w, h, ox, oy);
+                }
+                if (type == 10) {
+                    int p = at(procs, id);
+                    if (p < 0 || src == null || src.getWidth() <= 0 || src.getHeight() <= 0
+                            || page[p] != 'p' || page[p + 1] != 'r' || page[p + 2] != 'o' || page[p + 3] != 'c') return null;
+                    claimed.add(p);
+                    PathSink art = new PathSink();
+                    tileArt++;
+                    try { records(this, p + 8, (int) Math.min(plen, p + 8 + u32(page, p + 4)), art, new Rectangle2D[2], depth + 1); }
+                    finally { tileArt--; }
+                    return art.items.isEmpty() ? null : new VectorDrawing.Tile(null, new VectorDrawing(src, art.items), src, w, h, ox, oy);
+                }
+                int p = at(files, id);
+                if (p < 0) return null;
+                claimed.add(p);
+                BufferedImage img = riImage(page, p, plen, -1, -1);
+                return img == null ? null : new VectorDrawing.Tile(img, null, null, w, h, ox, oy);
+            } catch (RuntimeException e) {
+                return null;
+            }
+        }
+    }
+
     /** Walks a record stream; nested 'proc' chunks (drawing procedures/groups) are expanded in place. */
-    private static void records(byte[] page, int p, int psz, int[] cols, VectorDrawing.Pen[] outlinePens,
-                                Sink sink, Rectangle2D[] pageBox, int depth, long base) {
+    private static void records(Ctx c, int p, int psz, Sink sink, Rectangle2D[] pageBox, int depth) {
+        byte[] page = c.page;
         while (p + 4 <= psz) {
             if (page[p] == 'p' && page[p + 1] == 'r' && page[p + 2] == 'o' && page[p + 3] == 'c' && p + 8 <= psz) {
                 long len = u32(page, p + 4);
                 int end = (int) Math.min(psz, p + 8 + len);
-                pageBox[1] = new Rectangle2D.Double();
-                if (depth < 8) records(page, p + 8, end, cols, outlinePens, sink, pageBox, depth + 1, base);
+                if (!c.claims(p, end)) {   // a pattern's tile is drawn by its fill, not here
+                    pageBox[1] = new Rectangle2D.Double();
+                    if (depth < 8) records(c, p + 8, end, sink, pageBox, depth + 1);
+                }
                 p = end + (int) (len & 1);
                 continue;
             }
@@ -345,16 +440,16 @@ public final class CcxDecoder {
                 int x2 = s16(page, p + hdr + 10), y2 = s16(page, p + hdr + 12);
                 if (pageBox[0] == null) pageBox[0] = box(x1, -y1, x2, -y2);
             } else if (code == -67) {
-                polyCurve(page, p + hdr, end, cols, outlinePens, sink);
-            } else if (code == -69 && depth == 0) {
+                polyCurve(c, p + hdr, end, sink, depth);
+            } else if (code == -69 && (depth == 0 || c.tileArt > 0)) {
                 // inside a 'proc' an image is a texture tile for a fill (all 10 such on the discs: water, wood, paper,
                 // pebbles), not a picture: drawn as one it covers the drawing
-                drawImage(page, p + hdr, end, p + size, psz, cols, outlinePens, sink);
+                drawImage(c, p + hdr, end, p + size, sink);
             } else if (code == -111 && p + hdr + 4 <= end) {
                 // JumpAbsolute: skips data that is not records, here the LIST chunk of an embedded bitmap (read as
                 // records it ends the walk).  Jumps over a 'proc' are not taken: its shapes are the drawing, as
                 // Corel's own previews show.
-                long target = u32(page, p + hdr) - base;
+                long target = u32(page, p + hdr) - c.base;
                 int q = p + size;
                 boolean overProc = q + 4 <= psz && page[q] == 'p' && page[q + 1] == 'r' && page[q + 2] == 'o' && page[q + 3] == 'c';
                 if (!overProc && target > q && target <= psz) { p = (int) target; continue; }
@@ -373,7 +468,11 @@ public final class CcxDecoder {
      * doubles a, b, c, d, tx, ty: x' = a x + c y + tx, y' = b x + d y + ty), u16 image type, u16 image index.  The image
      * itself is the LIST 'imag' chunk that follows the record (after a JumpAbsolute that skips it).
      */
-    private static void drawImage(byte[] d, int q, int end, int after, int psz, int[] cols, VectorDrawing.Pen[] outlinePens, Sink sink) {
+    private static void drawImage(Ctx c, int q, int end, int after, Sink sink) {
+        byte[] d = c.page;
+        int psz = c.psz;
+        int[] cols = c.cols;
+        VectorDrawing.Pen[] outlinePens = c.pens;
         if (q >= end) return;
         int mask = d[q++] & 0xff;
         if ((mask & 0xFC) != 0) return;
@@ -437,7 +536,13 @@ public final class CcxDecoder {
             if (d[c] == 'd' && d[c + 1] == 'a' && d[c + 2] == 't' && d[c + 3] == 'a') {
                 int r = c + 8, rEnd = (int) Math.min(listEnd, r + len);
                 if (r + 2 <= rEnd && d[r] == 'B' && d[r + 1] == 'M') {
-                    try { return javax.imageio.ImageIO.read(new java.io.ByteArrayInputStream(d, r, rEnd - r)); } catch (IOException e) { return null; }
+                    BufferedImage bm;
+                    try { bm = javax.imageio.ImageIO.read(new java.io.ByteArrayInputStream(d, r, rEnd - r)); } catch (IOException e) { return null; }
+                    if (bm == null || bm.getType() != BufferedImage.TYPE_BYTE_BINARY || bm.getColorModel().getPixelSize() != 1 || (fill < 0 && pen < 0)) return bm;
+                    // a 1-bit tile takes the object's colours, from its bits (not the file's palette)
+                    int[] two = {pen < 0 ? 0xFF000000 : 0xFF000000 | pen, fill < 0 ? 0 : 0xFF000000 | fill};
+                    java.awt.image.IndexColorModel cm = new java.awt.image.IndexColorModel(1, 2, two, 0, true, -1, java.awt.image.DataBuffer.TYPE_BYTE);
+                    return new BufferedImage(cm, bm.getRaster(), false, null);
                 }
                 if (r + 2 > rEnd || d[r] != 'R' || d[r + 1] != 'I' || r + 14 + 64 > rEnd) return null;
                 int h = r + 14;
@@ -475,7 +580,7 @@ public final class CcxDecoder {
                         int v;
                         if (bpp >= 24) {
                             int o = s + x * (bpp / 8);
-                            v = (d[o + 2] & 0xff) << 16 | (d[o + 1] & 0xff) << 8 | (d[o] & 0xff);
+                            v = (d[o + 2] & 0xff) << 16 | (d[o + 1] & 0xff) << 8 | (d[o] & 0xff);   // B, G, R (checked against Corel's previews of texture fills)
                         } else if (pal != null) {
                             int i = d[s + x] & 0xff;
                             v = pal.length == 0 ? 0 : pal[Math.min(i, pal.length - 1)];
@@ -499,7 +604,10 @@ public final class CcxDecoder {
     }
 
     /** Sends one PolyCurve record to the sink, unless it is invisible or malformed. */
-    private static void polyCurve(byte[] d, int q, int end, int[] cols, VectorDrawing.Pen[] outlinePens, Sink sink) {
+    private static void polyCurve(Ctx c, int q, int end, Sink sink, int depth) {
+        byte[] d = c.page;
+        int[] cols = c.cols;
+        VectorDrawing.Pen[] outlinePens = c.pens;
         if (q >= end) return;
         int mask = d[q++] & 0xff;
         if ((mask & 0xFC) != 0) return;             // lens / canvas / container: not seen in the library
@@ -543,6 +651,44 @@ public final class CcxDecoder {
                     if (k == VectorDrawing.Fill.Kind.CONICAL) pad = 0;   // CorelDRAW has no edge pad for conical fills
                     fill = stops.isEmpty() ? VectorDrawing.Fill.NONE
                             : new VectorDrawing.Fill(k, stops.get(0).rgb(), angle, stops, pad, centreX, centreY);
+                }
+                case 6 -> {   // PostScript fill: u32, u16 n, n x u16, a named PostScript procedure; not drawn (outline only)
+                    if (q + 6 > end) return;
+                    q += 6 + 2 * u16(d, q + 4);
+                    if (q + 2 > end) return;
+                    q += 2 + u16(d, q);
+                }
+                case 7, 8, 9, 10, 11 -> {
+                    // pattern / texture (libcdr's readFill): u16 tile id, u16 width, u16 height (1/1000 inch, i.e.
+                    // drawing units), u16 x and y offsets (% of a tile), u16 row/column offset %, u16 flags; then
+                    // 7/8: u16 foreground and background colours, u16 screen; 9-11: a box (4 s16, the tile's region of
+                    // a vector tile); 11 also: u8, u32 resolution, u16 maximum edge, 3 strings (u16 length), u16 n,
+                    // n x 8 bytes (the texture's library, name and parameters)
+                    if (q + 14 > end) return;
+                    int id = u16(d, q), tw = u16(d, q + 2), th = u16(d, q + 4);
+                    double ox = u16(d, q + 6) / 100.0, oy = u16(d, q + 8) / 100.0;
+                    q += 14;
+                    int fg = 0, bg = 0xFFFFFF;
+                    Rectangle2D src = null;
+                    if (ft <= 8) {
+                        if (q + 6 > end) return;
+                        fg = colour(cols, u16(d, q));
+                        bg = colour(cols, u16(d, q + 2));
+                        q += 6;
+                    } else {
+                        if (q + 8 > end) return;
+                        src = box(s16(d, q), -s16(d, q + 2), s16(d, q + 4), -s16(d, q + 6));
+                        q += 8;
+                        if (ft == 11) {
+                            q += 7;
+                            for (int i = 0; i < 3; i++) { if (q + 2 > end) return; q += 2 + u16(d, q); }
+                            if (q + 2 > end) return;
+                            q += 2 + 8 * u16(d, q);
+                        }
+                    }
+                    if (q > end) return;
+                    VectorDrawing.Tile tile = c.tile(ft, id, tw, th, ox, oy, fg, bg, src, depth);
+                    fill = tile == null ? VectorDrawing.Fill.NONE : VectorDrawing.Fill.pattern(tile);
                 }
                 default -> { return; }                       // unknown fill type: skip the shape
             }

@@ -150,8 +150,17 @@ public final class Exporter {
         Rectangle2D b = v.bounds();
         double s = size / Math.max(b.getWidth(), b.getHeight());
         StringBuilder defs = new StringBuilder(), body = new StringBuilder();
-        int gid = 0;
-        for (VectorDrawing.Item it : v.items()) {
+        svgItems(v.items(), defs, body, new int[1]);
+        return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                + "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"" + num(b.getWidth() * s) + "\" height=\"" + num(b.getHeight() * s)
+                + "\" viewBox=\"" + num(b.getX()) + " " + num(b.getY()) + " " + num(b.getWidth()) + " " + num(b.getHeight()) + "\">\n"
+                + (defs.length() > 0 ? "<defs>\n" + defs + "</defs>\n" : "")
+                + body + "</svg>\n";
+    }
+
+    /** SVG elements for {@code items} into {@code body}; gradients, patterns and clip paths into {@code defs}, ids from gid[0]. */
+    private static void svgItems(List<VectorDrawing.Item> items, StringBuilder defs, StringBuilder body, int[] gid) {
+        for (VectorDrawing.Item it : items) {
             if (it.picture() != null) {
                 // the bitmap as lossless PNG data, placed by its transform
                 VectorDrawing.Picture pic = it.picture();
@@ -167,13 +176,17 @@ public final class Exporter {
             String fillAttr = "none", conical = null;
             if (f.kind() == VectorDrawing.Fill.Kind.SOLID) {
                 fillAttr = hex(f.rgb());
+            } else if (f.kind() == VectorDrawing.Fill.Kind.PATTERN) {
+                String id = "p" + (++gid[0]);
+                defs.append(svgPattern(id, f.tile(), f.tile().anchor(it.path().getBounds2D()), defs, gid));
+                fillAttr = "url(#" + id + ")";
             } else if (f.kind() != VectorDrawing.Fill.Kind.NONE) {
                 List<VectorDrawing.Stop> st = VectorDrawing.normalizedStops(f);
                 Rectangle2D pb = it.path().getBounds2D();
                 if (st.size() < 2) {
                     fillAttr = hex(st.isEmpty() ? f.rgb() : st.get(0).rgb());
                 } else {
-                    String id = "g" + (++gid);
+                    String id = "g" + (++gid[0]);
                     if (f.kind() == VectorDrawing.Fill.Kind.CONICAL) {
                         // no conical gradient in SVG: wedges clipped to the shape
                         defs.append("<clipPath id=\"").append(id).append("\"><path d=\"").append(svgPath(it.path()))
@@ -222,11 +235,31 @@ public final class Exporter {
             if (f.kind() != VectorDrawing.Fill.Kind.NONE) body.append(" fill-rule=\"evenodd\"");
             body.append(strokeAttrs).append("/>\n");
         }
-        return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
-                + "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"" + num(b.getWidth() * s) + "\" height=\"" + num(b.getHeight() * s)
-                + "\" viewBox=\"" + num(b.getX()) + " " + num(b.getY()) + " " + num(b.getWidth()) + " " + num(b.getHeight()) + "\">\n"
-                + (defs.length() > 0 ? "<defs>\n" + defs + "</defs>\n" : "")
-                + body + "</svg>\n";
+    }
+
+    /** A {@code <pattern>} repeating a tile from {@code a}: a bitmap as PNG data, vector art as its own SVG elements. */
+    private static String svgPattern(String id, VectorDrawing.Tile t, Rectangle2D a, StringBuilder defs, int[] gid) {
+        StringBuilder sb = new StringBuilder("<pattern id=\"").append(id).append("\" patternUnits=\"userSpaceOnUse\" x=\"").append(num(a.getX()))
+                .append("\" y=\"").append(num(a.getY())).append("\" width=\"").append(num(a.getWidth())).append("\" height=\"").append(num(a.getHeight())).append("\">");
+        if (t.image() != null) {
+            String data = pngData(t.image());
+            sb.append("<image width=\"").append(num(a.getWidth())).append("\" height=\"").append(num(a.getHeight()))
+                    .append("\" preserveAspectRatio=\"none\" href=\"").append(data).append("\" xlink:href=\"").append(data).append("\"/>");
+        } else {
+            StringBuilder inner = new StringBuilder();
+            svgItems(t.art().items(), defs, inner, gid);
+            Rectangle2D src = t.source();
+            sb.append("<svg width=\"").append(num(a.getWidth())).append("\" height=\"").append(num(a.getHeight())).append("\" viewBox=\"")
+                    .append(num(src.getX())).append(' ').append(num(src.getY())).append(' ').append(num(src.getWidth())).append(' ').append(num(src.getHeight()))
+                    .append("\" preserveAspectRatio=\"none\" overflow=\"hidden\">\n").append(inner).append("</svg>");
+        }
+        return sb.append("</pattern>\n").toString();
+    }
+
+    private static String pngData(BufferedImage img) {
+        ByteArrayOutputStream png = new ByteArrayOutputStream();
+        try { ImageIO.write(img, "png", png); } catch (IOException e) { throw new java.io.UncheckedIOException(e); }
+        return "data:image/png;base64," + java.util.Base64.getEncoder().encodeToString(png.toByteArray());
     }
 
     // ------------------------------------------------------------------ PDF / EPS shared path + function builders
@@ -288,6 +321,38 @@ public final class Exporter {
     }
 
     private record Wedge(Path2D path, int rgb) {}
+
+    // ------------------------------------------------------------------ pattern tiles (PDF, EPS)
+
+    /**
+     * Vector tile art as PDF ({@code ps} false) or PostScript operators, in its own coordinates.  Fills inside a tile
+     * are drawn flat (a gradient as its first colour, a nested pattern as its average); pictures through
+     * {@code picture}, which returns the operators that draw one.
+     */
+    private static String tileOps(List<VectorDrawing.Item> items, boolean ps, java.util.function.Function<VectorDrawing.Picture, String> picture) {
+        StringBuilder sb = new StringBuilder();
+        for (VectorDrawing.Item it : items) {
+            if (it.picture() != null) { sb.append(picture.apply(it.picture())); continue; }
+            String path = pdfPath(it.path(), ps);
+            VectorDrawing.Pen pen = it.pen();
+            String stroke = pen == null ? "" : ps
+                    ? rgb01(pen.rgb()) + " setrgbcolor " + num(Math.max(pen.width(), 0.01)) + " setlinewidth\nnewpath\n" + path + "stroke\n"
+                    : rgb01(pen.rgb()) + " RG " + num(Math.max(pen.width(), 0.01)) + " w\n" + path + "S\n";
+            boolean behind = pen != null && pen.behind();
+            if (behind) sb.append(stroke);
+            if (it.fill().kind() != VectorDrawing.Fill.Kind.NONE)
+                sb.append(rgb01(flatColour(it.fill()))).append(ps ? " setrgbcolor\nnewpath\n" : " rg\n").append(path).append(ps ? "eofill\n" : "f*\n");
+            if (!behind) sb.append(stroke);
+        }
+        return sb.toString();
+    }
+
+    /** The tile's art transform: its source region onto the tile rectangle {@code a}. */
+    private static java.awt.geom.AffineTransform artToTile(VectorDrawing.Tile t, Rectangle2D a) {
+        Rectangle2D src = t.source();
+        double sx = a.getWidth() / src.getWidth(), sy = a.getHeight() / src.getHeight();
+        return new java.awt.geom.AffineTransform(sx, 0, 0, sy, a.getX() - src.getX() * sx, a.getY() - src.getY() * sy);
+    }
 
     // ------------------------------------------------------------------ embedded pictures (all formats)
 
@@ -368,6 +433,7 @@ public final class Exporter {
                 .append(exact(-b.getX() * s)).append(' ').append(exact((b.getY() + b.getHeight()) * s)).append(" cm\n");
         content.append("1 j 1 J\n");
         List<VectorDrawing.Picture> pictures = new ArrayList<>();
+        List<Object[]> patterns = new ArrayList<>();   // {Tile, anchor}
         for (VectorDrawing.Item it : v.items()) {
             if (it.picture() != null) {
                 pictures.add(it.picture());
@@ -381,7 +447,10 @@ public final class Exporter {
             boolean behind = pen != null && pen.behind();
             if (behind) content.append(strokeOps);
             if (f.kind() != VectorDrawing.Fill.Kind.NONE) {
-                if (isGradient(f) && f.kind() == VectorDrawing.Fill.Kind.CONICAL) {
+                if (f.kind() == VectorDrawing.Fill.Kind.PATTERN) {
+                    patterns.add(new Object[]{f.tile(), f.tile().anchor(it.path().getBounds2D())});
+                    content.append("/Pattern cs /P").append(patterns.size()).append(" scn\n").append(path).append("f*\n");
+                } else if (isGradient(f) && f.kind() == VectorDrawing.Fill.Kind.CONICAL) {
                     content.append("q\n").append(path).append("W* n\n");
                     for (Wedge w : conicalWedges(f, it.path().getBounds2D()))
                         content.append(rgb01(w.rgb())).append(" rg\n").append(pdfPath(w.path(), false)).append("f\n");
@@ -417,33 +486,47 @@ public final class Exporter {
         int nextObj = 5 + shadings.size();
         if (!pictures.isEmpty()) res.append(" /XObject << ");
         for (int i = 0; i < pictures.size(); i++) {
-            BufferedImage img = pictures.get(i).image();
-            int w = img.getWidth(), h = img.getHeight();
-            byte[] rgb = new byte[w * h * 3], alpha = new byte[w * h];
-            boolean transparent = false;
-            int[] row = new int[w];
-            for (int y = 0; y < h; y++) {
-                img.getRGB(0, y, w, 1, row, 0, w);
-                for (int x = 0, k = y * w; x < w; x++, k++) {
-                    int c = row[x];
-                    rgb[3 * k] = (byte) (c >> 16); rgb[3 * k + 1] = (byte) (c >> 8); rgb[3 * k + 2] = (byte) c;
-                    alpha[k] = (byte) (c >>> 24);
-                    transparent |= (c >>> 24) != 255;
-                }
-            }
-            String smask = "";
-            if (transparent) {
-                byte[] a = deflate(alpha);
-                pictureObjects.add(streamObject("<< /Type /XObject /Subtype /Image /Width " + w + " /Height " + h
-                        + " /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode /Length " + a.length + " >>", a));
-                smask = " /SMask " + (nextObj++) + " 0 R";
-            }
-            byte[] samples = deflate(rgb);
-            pictureObjects.add(streamObject("<< /Type /XObject /Subtype /Image /Width " + w + " /Height " + h
-                    + " /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode" + smask + " /Length " + samples.length + " >>", samples));
-            res.append("/Im").append(i + 1).append(' ').append(nextObj++).append(" 0 R ");
+            int[] nums = pdfImageObjects(pictures.get(i).image(), pictureObjects, nextObj);
+            nextObj = nums[1];
+            res.append("/Im").append(i + 1).append(' ').append(nums[0]).append(" 0 R ");
         }
         if (!pictures.isEmpty()) res.append(">>");
+        // patterns: tiling patterns whose cell draws the tile (in drawing units, y down); the matrix maps it to the page
+        if (!patterns.isEmpty()) {
+            java.awt.geom.AffineTransform page = new java.awt.geom.AffineTransform(s, 0, 0, -s, -b.getX() * s, (b.getY() + b.getHeight()) * s);
+            StringBuilder pres = new StringBuilder(" /Pattern << ");
+            for (int i = 0; i < patterns.size(); i++) {
+                VectorDrawing.Tile t = (VectorDrawing.Tile) patterns.get(i)[0];
+                Rectangle2D a = (Rectangle2D) patterns.get(i)[1];
+                List<VectorDrawing.Picture> imgs = new ArrayList<>();
+                String cell;
+                if (t.image() != null) {
+                    imgs.add(new VectorDrawing.Picture(t.image(), new java.awt.geom.AffineTransform(a.getWidth() / t.image().getWidth(), 0, 0,
+                            a.getHeight() / t.image().getHeight(), 0, 0)));
+                    cell = "q " + exact(a.getWidth()) + " 0 0 " + exact(-a.getHeight()) + " 0 " + exact(a.getHeight()) + " cm /T1 Do Q\n";
+                } else {
+                    java.awt.geom.AffineTransform m = artToTile(t, new Rectangle2D.Double(0, 0, a.getWidth(), a.getHeight()));
+                    cell = "q " + matrix(m) + " cm\n1 j 1 J\n" + tileOps(t.art().items(), false, pic -> {
+                        imgs.add(pic);
+                        return "q " + matrix(unitToModel(pic)) + " cm /T" + imgs.size() + " Do Q\n";
+                    }) + "Q\n";
+                }
+                StringBuilder xres = new StringBuilder();
+                for (int k = 0; k < imgs.size(); k++) {
+                    int[] nums = pdfImageObjects(imgs.get(k).image(), pictureObjects, nextObj);
+                    nextObj = nums[1];
+                    xres.append("/T").append(k + 1).append(' ').append(nums[0]).append(" 0 R ");
+                }
+                java.awt.geom.AffineTransform pm = new java.awt.geom.AffineTransform(page);
+                pm.translate(a.getX(), a.getY());
+                byte[] cellData = deflate(cell.getBytes(StandardCharsets.ISO_8859_1));
+                pictureObjects.add(streamObject("<< /Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 " + exact(a.getWidth())
+                        + " " + exact(a.getHeight()) + "] /XStep " + exact(a.getWidth()) + " /YStep " + exact(a.getHeight()) + " /Matrix [" + matrix(pm)
+                        + "] /Resources << /XObject << " + xres + ">> >> /Filter /FlateDecode /Length " + cellData.length + " >>", cellData));
+                pres.append("/P").append(i + 1).append(' ').append(nextObj++).append(" 0 R ");
+            }
+            res.append(pres).append(">>");
+        }
         writeObj(out, offsets, "<< /Type /Catalog /Pages 2 0 R >>");
         writeObj(out, offsets, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
         writeObj(out, offsets, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 " + num(pw) + " " + num(ph)
@@ -467,6 +550,37 @@ public final class Exporter {
         return out.toByteArray();
     }
 
+    /**
+     * Adds an image as RGB samples (and an alpha soft mask when any pixel is not opaque), Flate compressed, lossless.
+     * Objects are numbered from {@code next}; returns {image object number, next free number}.
+     */
+    private static int[] pdfImageObjects(BufferedImage img, List<byte[]> objects, int next) throws IOException {
+        int w = img.getWidth(), h = img.getHeight();
+        byte[] rgb = new byte[w * h * 3], alpha = new byte[w * h];
+        boolean transparent = false;
+        int[] row = new int[w];
+        for (int y = 0; y < h; y++) {
+            img.getRGB(0, y, w, 1, row, 0, w);
+            for (int x = 0, k = y * w; x < w; x++, k++) {
+                int c = row[x];
+                rgb[3 * k] = (byte) (c >> 16); rgb[3 * k + 1] = (byte) (c >> 8); rgb[3 * k + 2] = (byte) c;
+                alpha[k] = (byte) (c >>> 24);
+                transparent |= (c >>> 24) != 255;
+            }
+        }
+        String smask = "";
+        if (transparent) {
+            byte[] a = deflate(alpha);
+            objects.add(streamObject("<< /Type /XObject /Subtype /Image /Width " + w + " /Height " + h
+                    + " /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode /Length " + a.length + " >>", a));
+            smask = " /SMask " + (next++) + " 0 R";
+        }
+        byte[] samples = deflate(rgb);
+        objects.add(streamObject("<< /Type /XObject /Subtype /Image /Width " + w + " /Height " + h
+                + " /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode" + smask + " /Length " + samples.length + " >>", samples));
+        return new int[]{next, next + 1};
+    }
+
     /** A stream object's body: its dictionary, then the data. */
     private static byte[] streamObject(String dict, byte[] data) {
         ByteArrayOutputStream o = new ByteArrayOutputStream(data.length + dict.length() + 32);
@@ -482,6 +596,74 @@ public final class Exporter {
     }
 
     // ------------------------------------------------------------------ EPS (PostScript Level 3 shading)
+
+    /**
+     * A pattern fill in PostScript: the tile defined once as a procedure (its image data as an array of strings, since
+     * one string holds at most 64 KB), then drawn once per tile position, clipped to the shape.
+     */
+    private static void epsPattern(StringBuilder sb, String path, VectorDrawing.Tile t, Rectangle2D sb0, int[] dataId) {
+        Rectangle2D a = t.anchor(sb0);
+        String proc = "/Tile" + (++dataId[0]);
+        StringBuilder body = new StringBuilder();
+        if (t.image() != null) {
+            body.append(epsImageFromData(sb, t.image(), dataId));   // drawn in the unit square
+        } else {
+            body.append("[").append(matrix(artToTile(t, new Rectangle2D.Double(0, 0, 1, 1)))).append("] concat\n")
+                    .append(tileOps(t.art().items(), true, pic -> "gsave [" + matrix(unitToModel(pic)) + "] concat\n" + epsImageFromData(sb, pic.image(), dataId) + "grestore\n"));
+        }
+        // each copy is clipped to its own cell (tile art may reach beyond its region, as PDF and SVG patterns clip it)
+        sb.append(proc).append(" {\n0 0 1 1 rectclip\n").append(body).append("} bind def\n");
+        sb.append("gsave newpath\n").append(path).append("eoclip newpath\n");
+        int x0 = (int) Math.floor((sb0.getMinX() - a.getX()) / a.getWidth()), x1 = (int) Math.ceil((sb0.getMaxX() - a.getX()) / a.getWidth());
+        int y0 = (int) Math.floor((sb0.getMinY() - a.getY()) / a.getHeight()), y1 = (int) Math.ceil((sb0.getMaxY() - a.getY()) / a.getHeight());
+        for (int j = y0; j < y1; j++)
+            for (int i = x0; i < x1; i++) {
+                double x = a.getX() + i * a.getWidth(), y = a.getY() + j * a.getHeight();
+                // the procedure draws in a unit square, y up for images (row 0 at the top), y down for vector art
+                sb.append("gsave [").append(exact(a.getWidth())).append(" 0 0 ").append(t.image() != null ? exact(-a.getHeight()) : exact(a.getHeight()))
+                        .append(' ').append(exact(x)).append(' ').append(exact(t.image() != null ? y + a.getHeight() : y)).append("] concat ")
+                        .append(proc.substring(1)).append(" grestore\n");   // call it (proc is "/TileN")
+            }
+        sb.append("grestore\n");
+    }
+
+    /**
+     * Defines an image's data as an array of hex strings (written to {@code sb} before use) and returns operators that
+     * draw it in the unit square, y up: a 1-bit image as an imagemask per opaque colour, any other as RGB.
+     */
+    private static String epsImageFromData(StringBuilder sb, BufferedImage img, int[] dataId) {
+        int w = img.getWidth(), h = img.getHeight();
+        int[] two = twoColours(img);
+        byte[] data;
+        if (two != null) data = bits(img);
+        else {
+            data = new byte[w * h * 3];
+            int[] row = new int[w];
+            for (int y = 0; y < h; y++) {
+                img.getRGB(0, y, w, 1, row, 0, w);
+                for (int x = 0, k = 3 * y * w; x < w; x++, k += 3) { data[k] = (byte) (row[x] >> 16); data[k + 1] = (byte) (row[x] >> 8); data[k + 2] = (byte) row[x]; }
+            }
+        }
+        String name = "D" + (++dataId[0]), idx = name + "i";
+        sb.append("/").append(name).append(" [\n");
+        for (int o = 0; o < data.length; o += 30000)
+            sb.append('<').append(hexBytes(java.util.Arrays.copyOfRange(data, o, Math.min(data.length, o + 30000)))).append(">\n");
+        sb.append("] def\n");
+        String source = "{ " + name + " " + idx + " get /" + idx + " " + idx + " 1 add def }";
+        String matrix = "[" + w + " 0 0 " + (-h) + " 0 " + h + "]";
+        StringBuilder ops = new StringBuilder();
+        if (two != null) {
+            for (int bit = 0; bit < 2; bit++) {
+                if ((two[bit] >>> 24) == 0) continue;
+                ops.append("/").append(idx).append(" 0 def ").append(rgb01(two[bit])).append(" setrgbcolor ").append(w).append(' ').append(h)
+                        .append(bit == 1 ? " true " : " false ").append(matrix).append(' ').append(source).append(" imagemask\n");
+            }
+        } else {
+            ops.append("/").append(idx).append(" 0 def /DeviceRGB setcolorspace << /ImageType 1 /Width ").append(w).append(" /Height ").append(h)
+                    .append(" /BitsPerComponent 8 /Decode [0 1 0 1 0 1] /ImageMatrix ").append(matrix).append(" /DataSource ").append(source).append(" >> image\n");
+        }
+        return ops.toString();
+    }
 
     /**
      * A picture in PostScript: a 1-bit one as an imagemask per opaque colour (so transparent pixels stay transparent),
@@ -524,6 +706,7 @@ public final class Exporter {
                 .append("%%LanguageLevel: 3\n%%Creator: Corel Gallery\n%%EndComments\n");
         sb.append("gsave\n[").append(exact(s)).append(" 0 0 ").append(exact(-s)).append(' ').append(exact(-b.getX() * s)).append(' ')
                 .append(exact((b.getY() + b.getHeight()) * s)).append("] concat\n1 setlinejoin 1 setlinecap\n");
+        int[] dataId = {0};
         for (VectorDrawing.Item it : v.items()) {
             if (it.picture() != null) { epsPicture(sb, it.picture()); continue; }
             String path = pdfPath(it.path(), true);
@@ -534,7 +717,9 @@ public final class Exporter {
             boolean behind = pen != null && pen.behind();
             if (behind) sb.append(strokeOps);
             if (f.kind() != VectorDrawing.Fill.Kind.NONE) {
-                if (isGradient(f) && f.kind() == VectorDrawing.Fill.Kind.CONICAL) {
+                if (f.kind() == VectorDrawing.Fill.Kind.PATTERN) {
+                    epsPattern(sb, path, f.tile(), it.path().getBounds2D(), dataId);
+                } else if (isGradient(f) && f.kind() == VectorDrawing.Fill.Kind.CONICAL) {
                     sb.append("gsave newpath\n").append(path).append("eoclip newpath\n");
                     for (Wedge w : conicalWedges(f, it.path().getBounds2D()))
                         sb.append(rgb01(w.rgb())).append(" setrgbcolor\nnewpath\n").append(pdfPath(w.path(), true)).append("fill\n");

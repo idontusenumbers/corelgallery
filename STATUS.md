@@ -133,12 +133,12 @@ exported; Approximated = drawn, but not as CorelDRAW does; Not done = missing fr
 | Embedded bitmap, 1-bit | Done | 129 | `GALLERY1M09:Clipart/Bonus/13-06/spsi330d.CCX`<br>`GALLERY1M14:Clipart/Xtra/13-06/spsi360d.CCX`<br>`GALLERY1M09:Clipart/Bonus/05-11/peca114d.CCX`<br>`GALLERY1M09:Clipart/Bonus/04-10/nasi140d.CCX`<br>`GALLERY1M14:Clipart/Xtra/03-09/plca001d.CCX` |
 | Embedded bitmap, 24-bit RGB | Done | 2 | `GALLERY1M09:Clipart/Bonus/12-05/spab007d.CCX`<br>`GALLERY1M09:Clipart/Bonus/13-06/spsi300d.CCX` |
 | Embedded bitmap, 8-bit palette | Done | 2 | `GALLERY1M09:Clipart/Cards/Birthday/abstract.CCX`<br>`GALLERY1M09:Clipart/Cards/Congratu/home.CCX` |
-| Bitmap inside a 'proc' (texture tile) | Not drawn, by design | 6 | `GALLERY1M10:Clipart/COMPUTER/Internet/netsurf.CCX`<br>`GALLERY1M10:Clipart/FAITH/nat_2.CCX`<br>`GALLERY1M10:Clipart/Fam_tree/Template/BOOKPLA3.CCX`<br>`GALLERY1M13:Clipart/TOOLS/Power/ORBITSND.CCX`<br>`GALLERY1M10:Clipart/COMPUTER/Internet/surferA.CCX` |
-| Texture / pattern fill (fill types 6, 7, 10, 11) | Not done: shape skipped | 38 | `GALLERY1M10:Clipart/Fam_tree/Inanimat/Wp_Crsd6.CCX`<br>`GALLERY1M10:Clipart/Charts/PLTNCHRT.CCX`<br>`GALLERY1M11:Clipart/FISH/JUMPFISH.CCX`<br>`GALLERY1M09:Clipart/BUILDING/Residnl/VCTORIAN.CCX`<br>`GALLERY1M10:Clipart/BORDERS/Animals/TURTLE.CCX` |
+| Bitmap inside a 'proc' (a fill's tile) | Done: used by the fill, not drawn in place | 6 | `GALLERY1M10:Clipart/COMPUTER/Internet/netsurf.CCX`<br>`GALLERY1M10:Clipart/FAITH/nat_2.CCX`<br>`GALLERY1M10:Clipart/Fam_tree/Template/BOOKPLA3.CCX`<br>`GALLERY1M13:Clipart/TOOLS/Power/ORBITSND.CCX`<br>`GALLERY1M10:Clipart/COMPUTER/Internet/surferA.CCX` |
+| Texture / pattern fill (fill types 6, 7, 10, 11) | Done (PostScript fill, 1 shape: outline only) | 38 | `GALLERY1M10:Clipart/Fam_tree/Inanimat/Wp_Crsd6.CCX`<br>`GALLERY1M10:Clipart/Charts/PLTNCHRT.CCX`<br>`GALLERY1M11:Clipart/FISH/JUMPFISH.CCX`<br>`GALLERY1M09:Clipart/BUILDING/Residnl/VCTORIAN.CCX`<br>`GALLERY1M10:Clipart/BORDERS/Animals/TURTLE.CCX` |
 | Text (codes -20/-21, -65, -70..-73, -85, -98..-102) | Not done: skipped | 1,732 | `GALLERY1M11:Clipart/Maps/EUROPE/Spain9.CCX`<br>`GALLERY1M11:Clipart/Maps/Contnent/sa.CCX`<br>`GALLERY1M11:Clipart/FOOD/MENUS/takeout.CCX`<br>`GALLERY1M11:Clipart/Maps/CNTLAMER/BELIZBAS.CCX`<br>`GALLERY1M11:Clipart/Maps/ASIA/SPRATLY.CCX` |
 | Embedded object (codes -22/-23) | Not done: skipped | 13 | `GALLERY1M10:Clipart/Charts/PLTNCHRT.CCX`<br>`GALLERY1M11:Clipart/FISH/JUMPFISH.CCX`<br>`GALLERY1M09:Clipart/BUILDING/Residnl/VCTORIAN.CCX`<br>`GALLERY1M10:Clipart/BORDERS/Animals/TURTLE.CCX`<br>`GALLERY1M09:Clipart/Cards/Christma/CARD08.CCX` |
 | BeginProcedure / EndSection (codes -17/-18) | Ignored | 74 | `GALLERY1M09:Clipart/AFRICA/Tiles/BUCK01.CCX`<br>`GALLERY1M10:Clipart/Charts/PLTNCHRT.CCX`<br>`GALLERY1M11:Clipart/FISH/JUMPFISH.CCX`<br>`GALLERY1M10:Clipart/FAITH/CHOIR.CCX`<br>`GALLERY1M09:Clipart/AFRICA/Eastereg/EASTEG15.CCX` |
-| Lens / canvas / container attributes | Not done: shape skipped | 86 | `GALLERY1M09:Clipart/AIRCRAFT/Misc/s-126.CCX`<br>`GALLERY1M09:Clipart/AFRICA/Tiles/BUCK01.CCX`<br>`GALLERY1M10:Clipart/FAITH/CHOIR.CCX`<br>`GALLERY1M09:Clipart/AFRICA/Eastereg/EASTEG15.CCX`<br>`GALLERY1M10:Clipart/Char_set/Cartoon/C.CCX` |
+| PowerClip container (and lens / canvas attributes) | Not done: container skipped, contents drawn unclipped | 86 | `GALLERY1M09:Clipart/AIRCRAFT/Misc/s-126.CCX`<br>`GALLERY1M09:Clipart/AFRICA/Tiles/BUCK01.CCX`<br>`GALLERY1M10:Clipart/FAITH/CHOIR.CCX`<br>`GALLERY1M09:Clipart/AFRICA/Eastereg/EASTEG15.CCX`<br>`GALLERY1M10:Clipart/Char_set/Cartoon/C.CCX` |
 | Ellipse / Rectangle records (codes -66/-68) | Not done | 0 | none on the discs |
 | Clipping regions (codes -88..-90) | Not done | 0 | none on the discs |
 | Undecodable (embedded preview shown instead) | Fallback | 0 | none on the discs |
@@ -233,6 +233,26 @@ BIRD669, CORALRFF, OWL_MOON, romn0017): mean abs diff 1.3–3.5 of 255. File = R
    show complete.
 rotl entries (12 B): [running id, 1, colour idx, 1, pen idx, 1].
 
+## Pattern and texture fills (added 2026-12-02)
+47 shapes in 38 files. Fill record (libcdr's readFill, 16-bit): u16 tile id, u16 width, u16 height (1/1000 inch = drawing
+units), u16 x/y offset (% of a tile), u16 row/column offset %, u16 flags; then type 7/8 (two-colour bitmap): u16
+foreground, background colour, u16 screen; 9/10/11: a box (4 s16: the tile's region of vector art); 11 (texture) also
+u8, u32 resolution, u16 maximum edge, 3 strings (u16 length), u16 n, n x 8 bytes. Tiles are found through the index
+tables in the LIST 'indx' after the page (offsets counted from the 'pack' header, as JumpAbsolute): 7/8 -> 'ixtl' type 5
+-> LIST 'imag' with a 1-bit BMP (clear bits foreground, set bits background, as libcdr); 10 -> 'ixpc' -> the 'proc'
+right after the shape (vector tile art, cut to the box); 9/11 -> 'ixef' -> LIST 'imag' with an RI bitmap inside the
+'proc' after the shape. All 46 resolve. Those procs are claimed by their fills and not drawn in place (`Ctx.claimed`);
+bitmaps inside a vector tile are part of it. Texture fills store a 0 x 0 tile: one tile stretched over the shape. RI
+24-bit pixels are B, G, R (textures' colours confirm it). Tiles start at the shape's bottom-left corner (libcdr); the
+flags and row/column offset are ignored (no 'relative' flag 4 on the discs, offsets all 0). Score against Corel's
+previews (38 files, whole image): 70.3 before (tiles drawn in place, filled shapes skipped) -> 21.3; 34 better, none
+worse. Viewer: `PatternPaint` (TexturePaint; vector tiles drawn at the shown resolution). Exports: SVG `<pattern>`
+(PNG data or the tile's own elements); PDF/AI tiling patterns (images as XObjects; inside vector tiles gradients and
+nested patterns are flat); EPS: the tile as a procedure (image data as arrays of 30 KB hex strings), drawn once per cell,
+each clipped to its cell, inside the shape's clip; WMF: the tile's average colour. Checked: thumbnails pixel-identical;
+8 files rendered by Inkscape (SVG) and Ghostscript (PDF, EPS) match the app. Inkscape's PDF import draws tiling
+patterns at the wrong scale; Ghostscript draws them correctly.
+
 ## Embedded bitmaps (-69 DrawImage, added 2026-12-02)
 143 records in 139 files (129 1-bit, 11 24-bit RGB, 3 8-bit palette). Layout from libcdr (readDrawImage, readRImage):
 rendering attributes (fill, outline), box and crop box (4 s16 each, y up), matrix (u16 type; if > 1 six LE doubles
@@ -284,10 +304,10 @@ odd widths untested). A pure algorithm port stays optional.
   -99/-100 Begin/EndParagraph, -101 CharInfo, -102 Characters. libcdr parses none of them (its readCommands handles only
   9, 11, 13, 66-69, 111) and reads no font table ('rott' is line styles, 2 bytes each). Clipping would be 88-90
   (AddClippingRegion, RemoveLastClippingRegion, ClearClipping): none in all 152,822 files. Also unhandled: -22/-23
-  Begin/EndEmbedded (13 files, mostly Charts), -17 BeginProcedure / -18 EndSection; texture and pattern fills (fill types
-  6, 7, 10, 11: 47 shapes in ~39 files, skipped entirely; their tiles are the images inside 'proc' chunks, see Embedded
-  bitmaps); lens / canvas / container attributes on PolyCurves (86 files, shape skipped); square fountain fills (30
-  files) drawn as radial instead of CorelDRAW's diamond blend. See the feature table for examples of each. .cdr/.wmf/.emf input.
+  Begin/EndEmbedded (13 files, mostly Charts), -17 BeginProcedure / -18 EndSection; PowerClip containers (attribute
+  mask 0x10; with lens 0x04 / canvas 0x08, 86 files): the container shape is skipped and its contents, the 'proc' after
+  it (behind a JumpAbsolute), are drawn in place, unclipped (e.g. AFRICA/Art/HIPPOT2); square fountain fills (30 files)
+  drawn as radial instead of CorelDRAW's diamond blend; PostScript fills (fill type 6, 1 shape: outline only). See the feature table for examples of each. .cdr/.wmf/.emf input.
 - Untested: portrait/odd-width WI.
 - Possible follow-ups: multi-select copy/export; copy as SVG text; more duplicate recall for differently named files;
   per-folder "hide duplicates" explanation in UI.

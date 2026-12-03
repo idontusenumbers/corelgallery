@@ -20,11 +20,18 @@ public final class VectorDrawing implements Drawing {
      * and radial only); {@code centreX}, {@code centreY} place the centre of a radial or conical fill as a share of the
      * shape's bounding box (0.5, 0.5 = its middle; y down).
      */
-    public record Fill(Kind kind, int rgb, double angleDeg, List<Stop> stops, double pad, double centreX, double centreY) {
-        /** CONICAL: the colour depends on the direction from the centre (see {@link #conicalPos}). */
-        public enum Kind { NONE, SOLID, LINEAR, RADIAL, CONICAL }
+    public record Fill(Kind kind, int rgb, double angleDeg, List<Stop> stops, double pad, double centreX, double centreY, Tile tile) {
+        /**
+         * CONICAL: the colour depends on the direction from the centre (see {@link #conicalPos}).  PATTERN: the shape is
+         * tiled with {@code tile}; {@code rgb} is then the tile's average colour, for formats that cannot tile.
+         */
+        public enum Kind { NONE, SOLID, LINEAR, RADIAL, CONICAL, PATTERN }
         public static final Fill NONE = new Fill(Kind.NONE, 0, 0, List.of());
-        public Fill(Kind kind, int rgb, double angleDeg, List<Stop> stops) { this(kind, rgb, angleDeg, stops, 0, 0.5, 0.5); }
+        public Fill(Kind kind, int rgb, double angleDeg, List<Stop> stops) { this(kind, rgb, angleDeg, stops, 0, 0.5, 0.5, null); }
+        public Fill(Kind kind, int rgb, double angleDeg, List<Stop> stops, double pad, double centreX, double centreY) {
+            this(kind, rgb, angleDeg, stops, pad, centreX, centreY, null);
+        }
+        public static Fill pattern(Tile tile) { return new Fill(Kind.PATTERN, tile.averageRgb(), 0, List.of(), 0, 0.5, 0.5, tile); }
         public boolean isGradient() { return kind == Kind.LINEAR || kind == Kind.RADIAL || kind == Kind.CONICAL; }
         private static final Fill[] SOLID = new Fill[4096];   // recently used solid fills (immutable: sharing is safe)
         public static Fill solid(int rgb) {
@@ -32,6 +39,51 @@ public final class VectorDrawing implements Drawing {
             Fill f = SOLID[h];
             if (f == null || f.rgb != rgb) SOLID[h] = f = new Fill(Kind.SOLID, rgb, 0, List.of());
             return f;
+        }
+    }
+
+    /**
+     * The repeating tile of a pattern or texture fill: either a bitmap ({@code image}, stretched over one tile) or vector
+     * art ({@code art}, whose region {@code source} is stretched over one tile).  Tiles are {@code width} x {@code height}
+     * drawing units; the first sits at the shape's bottom-left corner, moved by {@code offsetX}, {@code offsetY} (shares
+     * of a tile, y up), as libcdr places CorelDRAW's tiles.  A size of 0 (texture fills) stretches one tile over the
+     * shape's box.
+     */
+    public record Tile(java.awt.image.BufferedImage image, VectorDrawing art, Rectangle2D source,
+                       double width, double height, double offsetX, double offsetY) {
+        /** One tile's rectangle for a shape with bounds {@code b}: tiles repeat from there in every direction. */
+        public Rectangle2D anchor(Rectangle2D b) {
+            if (!(width > 0) || !(height > 0)) return new Rectangle2D.Double(b.getX(), b.getY(), Math.max(b.getWidth(), 1e-6), Math.max(b.getHeight(), 1e-6));
+            return new Rectangle2D.Double(b.getMinX() + offsetX * width, b.getMaxY() - height - offsetY * height, width, height);
+        }
+
+        /** The tile drawn into an image of {@code w} x {@code h} pixels (transparent where it has no paint). */
+        public java.awt.image.BufferedImage raster(int w, int h) {
+            java.awt.image.BufferedImage img = new java.awt.image.BufferedImage(w, h, java.awt.image.BufferedImage.TYPE_INT_ARGB_PRE);
+            Graphics2D g = img.createGraphics();
+            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
+            if (image != null) g.drawImage(image, 0, 0, w, h, null);
+            else {
+                g.scale(w / source.getWidth(), h / source.getHeight());
+                g.translate(-source.getX(), -source.getY());
+                art.draw(g);
+            }
+            g.dispose();
+            return img;
+        }
+
+        /** The tile's mean colour (opaque), for formats that cannot repeat it. */
+        public int averageRgb() {
+            java.awt.image.BufferedImage r = raster(16, 16);
+            long[] sum = new long[4];
+            for (int y = 0; y < 16; y++)
+                for (int x = 0; x < 16; x++) {
+                    int c = r.getRGB(x, y), a = c >>> 24;
+                    sum[0] += a; sum[1] += ((c >> 16) & 255) * a; sum[2] += ((c >> 8) & 255) * a; sum[3] += (c & 255) * a;
+                }
+            if (sum[0] == 0) return 0xFFFFFF;
+            return (int) (sum[1] / sum[0]) << 16 | (int) (sum[2] / sum[0]) << 8 | (int) (sum[3] / sum[0]);
         }
     }
 
@@ -212,6 +264,7 @@ public final class VectorDrawing implements Drawing {
     /** The Java2D paint for a fill over a shape with bounds {@code b}. */
     public static Paint paint(Fill f, Rectangle2D b) {
         if (f.kind() == Fill.Kind.SOLID) return color(f.rgb());
+        if (f.kind() == Fill.Kind.PATTERN) return new PatternPaint(f.tile(), f.tile().anchor(b));
         List<Stop> st = normalizedStops(f);
         if (st.size() < 2 || b.getWidth() < 1e-6 && b.getHeight() < 1e-6) {
             return color(st.isEmpty() ? f.rgb() : st.get(0).rgb());
