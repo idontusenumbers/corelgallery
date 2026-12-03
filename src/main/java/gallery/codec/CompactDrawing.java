@@ -383,7 +383,7 @@ public final class CompactDrawing implements Drawing {
         @Override public Rectangle2D contentBounds() {
             Rectangle2D u = null;
             for (int i = 0; i < n; i++) {
-                Rectangle2D b = itemBounds(i);
+                Rectangle2D b = CcxDecoder.withPen(itemBounds(i), pen[i]);
                 u = u == null ? b : u.createUnion(b);
             }
             return u;

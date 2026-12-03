@@ -245,7 +245,9 @@ public final class Exporter {
     /** The SVG stroke attributes for {@code pen} (not calligraphic). */
     private static String svgStroke(VectorDrawing.Pen pen) {
         double w = Math.max(pen.width(), 0.01);
-        StringBuilder sb = new StringBuilder(" stroke=\"").append(hex(pen.rgb())).append("\" stroke-width=\"").append(num(w))
+        // a hairline (width 0) is the thinnest line the output can show, as in CorelDRAW: one pixel at any zoom
+        StringBuilder sb = new StringBuilder(" stroke=\"").append(hex(pen.rgb())).append("\" stroke-width=\"")
+                .append(pen.width() > 0 ? num(w) : "1\" vector-effect=\"non-scaling-stroke")
                 .append("\" stroke-linejoin=\"").append(switch (pen.join()) { case BasicStroke.JOIN_ROUND -> "round"; case BasicStroke.JOIN_BEVEL -> "bevel"; default -> "miter"; })
                 .append("\" stroke-linecap=\"").append(switch (pen.cap()) { case BasicStroke.CAP_ROUND -> "round"; case BasicStroke.CAP_SQUARE -> "square"; default -> "butt"; }).append('"');
         if (pen.join() == BasicStroke.JOIN_MITER) sb.append(" stroke-miterlimit=\"").append(num(VectorDrawing.Pen.MITER_LIMIT)).append('"');
@@ -279,7 +281,7 @@ public final class Exporter {
         }
         double w = Math.max(pen.width(), 0.01);
         float[] da = pen.dashArray(w);
-        StringBuilder sb = new StringBuilder(rgb01(pen.rgb())).append(ps ? " setrgbcolor " : " RG ").append(num(w))
+        StringBuilder sb = new StringBuilder(rgb01(pen.rgb())).append(ps ? " setrgbcolor " : " RG ").append(pen.width() > 0 ? num(w) : "0")   // 0: the thinnest line the device draws
                 .append(ps ? " setlinewidth " : " w ").append(pen.cap()).append(ps ? " setlinecap " : " J ")   // Java2D's cap and join numbers are PostScript's
                 .append(pen.join()).append(ps ? " setlinejoin [" : " j [");
         if (da != null) for (int i = 0; i < da.length; i++) sb.append(i > 0 ? " " : "").append(num(da[i]));

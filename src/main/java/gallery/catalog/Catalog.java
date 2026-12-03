@@ -873,6 +873,16 @@ public final class Catalog {
         return switch (ext) { case "wi" -> 1; case "tif", "tiff" -> 2; case "png" -> 3; case "jpg", "jpeg" -> 4; case "bmp" -> 5; default -> 6; };
     }
 
+    /** Whether corrections.tsv hides {@code it} (broken beyond repair); only files of a listed length are read. */
+    private boolean hidden(ClipartItem it) {
+        if (!gallery.codec.CcxDecoder.mayHide(it.size())) return false;
+        try {
+            return gallery.codec.CcxDecoder.hidden(read(it));
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
     private void rebuildIndex() {
         dupes = null;
         Map<String, String> extra = loadExtraKeywords();
@@ -905,7 +915,7 @@ public final class Catalog {
             for (ClipartItem it : r.items()) {
                 if (!ClipartItem.isClipart(it.path()) || isInstallerPath(it.path())) continue;
                 String key = dupKey(it);
-                if (best.get(key).it() != it) continue;
+                if (best.get(key).it() != it || hidden(it)) continue;
                 String more = extra.getOrDefault(it.path().toLowerCase(Locale.ROOT),
                         extra.getOrDefault(it.fileName().toLowerCase(Locale.ROOT), ""));
                 String[] dirs = dirTokens.computeIfAbsent(it.folder(), fo -> {

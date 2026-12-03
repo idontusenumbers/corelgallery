@@ -32,6 +32,13 @@ Last updated 2026-11-17. Development notes: design decisions, measurements and k
   - `PreviewCheck [files|all] [sheet files] [seed]`: each CCX file's embedded preview vs our render at 96 px; scores
     shape (inked pixels with no ink at or next to the same place in the other image) and colour (mean difference after
     a 3x3 blur); writes ~/.corelgallery/preview-check.tsv (worst shape first) and a contact sheet preview-check.png.
+    Known differences are set aside, marked in the TSV and left off the sheet: files listed in
+    `src/tools/resources/gallery/tools/preview-differences.tsv` (file or folder, why: navy-silhouette previews, blend
+    letters, page framing) and line art ("line art" or "black and white" style keyword: Corel's
+    previews drop thin lines; COLOR_ME and ImagClub are almost all this). Latest run: 20,075 set aside (19,966 line
+    art), 83 unexplained files over 0.3. Also set aside: sparse drawings (under a quarter of the pixels inked)
+    whose preview has under 70% of our ink, thin coloured lines the preview dropped (486 files; were we missing
+    shapes, the preview would have more ink). After that: 49 unexplained over 0.3, the rest mostly framing variants.
     `./gradlew previewCheckAll` runs it on every file.  First run (3,000 files): 2,930 under 0.1; the top of the list is
     line art whose previews drop thin lines, stale previews (G1), and real candidates (mojiusi, BUDGET2, BTLNOTE).
   - `RegressionCheck record [files|all] | check`: checksums of every output (render at 256 px, thumbnail at 128 px,
@@ -258,7 +265,8 @@ BIRD669, CORALRFF, OWL_MOON, romn0017): mean abs diff 1.3–3.5 of 255. File = R
 4. 'proc' chunks (EASTEG02, disc 9 Clipart/AFRICA/Eastereg) hold the real shapes; decoder descends into them and frames
    by the union of item bounds. Untested how many files use proc.
    Framing (2026-12-03): a drawing is framed by the box in its BeginPage (-9) record unless the drawing's own extent
-   (shapes drawn, plus invisible shapes and text boxes, which Corel counted too) differs from it by more than 5% of its
+   (shapes drawn with half their outline width, plus invisible shapes and text boxes, which Corel counted too;
+   without the outlines G1's thick letter was cropped) differs from it by more than 5% of its
    size on any side; then by that extent. Over all files the two differ in 1,031; Corel's previews match the extent
    in 784 (traffic signs on a page wider than the sign: 227 of 1,308 flagged by previewCheckAll before, 3 after) and
    the stored box in 228. Nothing in the records tells these apart (same layouts, same -9 fields), so some previews
@@ -267,10 +275,23 @@ BIRD669, CORALRFF, OWL_MOON, romn0017): mean abs diff 1.3–3.5 of 255. File = R
    Spurs: filled shapes without an outline lose zero-width spurs reaching far outside them (out and back along one
    line, `withoutSpurs`): on 39 alphabet letters (A3, X3, K1...) each blend step ran one to the page corner, which
    Corel's previews show as a streak and which stretched the box, leaving the letter in a corner. Inner spurs are
-   left alone. 300-file sample: no visible change elsewhere; 12 files' exports lose the invisible spur points.
+   left alone, and so are rings of only two points (a line out and back with nothing else): dropping those too fixed
+   six more letters (K2, Q1...) but framed 144 files worse against their previews, Corel counting such lines (Z1535,
+   WATRM113). 300-file sample: no visible change elsewhere; 12 files' exports lose the invisible spur points.
+   Flat fills: a filled shape with no outline whose points all lie on one horizontal or vertical line covers
+   nothing, but Windows (so CorelDRAW and its previews) drew such a polygon as a one-pixel line; GOLF1's sky is
+   hundreds of them, a blend CorelDRAW showed as a gradient. The decoder now draws them as hairlines (pen width 0) in
+   their fill colour: against the previews 325 files better, 37 worse (mostly framing from the outline-width change).
+   Hairlines export as the thinnest line each format has: PDF/EPS width 0, SVG 1px with
+   vector-effect="non-scaling-stroke" (was 0.01 units, near invisible), WMF width 1.
+   Fill rule checked (2026-12-03): non-zero instead of even-odd is worse for 11,346 files, better for 890 (most only
+   nearer to navy-silhouette previews); dropping repeated subpaths helps BRD20074 and breaks BLD00044, so neither.
+   BRD20074 (Symbols, 8 colours): its scroll ends are subpaths that cancel out even-odd; the Gallery viewer's WMF
+   export (reference/corel-wmf/BRD20074.WMF) draws only the bracket, as we do; the preview shows only their edges.
    Corrections for files with mistakes in them: `src/main/resources/gallery/codec/corrections.tsv` (length, CRC-32,
    correction, file, why), applied as a file is decoded (matched by bytes; only files of a listed length are
-   checksummed). Kinds: `pen-width <stored>=<new>`. BORD10_: 15 outlines stored 233 wide (74 units drawn) around
+   checksummed). Kinds: `pen-width <stored>=<new>`; `hide`, which leaves the file out of the catalog (the index
+   reads only files of a hidden length to check): TRAV0004 and LNDM0081, every point at x = 0, squashed flat. BORD10_: 15 outlines stored 233 wide (74 units drawn) around
    30-70 unit shapes beside the file's 12-20, black blobs with mitred spikes in Corel's renders too; set to 12.
    A general rule was tried and dropped: outlines wider than their shape and over 8x the file's median catch 607
    files, and in the strongest (PEACOCK1, QUEENT, ASTER) they are deliberate (behind fills, dots).

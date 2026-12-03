@@ -74,7 +74,7 @@ Two checks guard changes to the decoder, renderer and exporters; they use every 
     ./gradlew regressionCheck       # after it: lists every file and output (render, thumbnail, SVG, PDF, EPS, WMF) that changed
     ./gradlew thumbnailCheckAll     # every CCX file's thumbnail must draw exactly what the full decoder draws
 
-To find drawings that may decode wrongly, `./gradlew previewCheckAll` compares every CCX file with the 96 px preview CorelDRAW stored in it and ranks the files that differ most, by shape (ink where the other has none) and by colour. The ranking goes to `~/.corelgallery/preview-check.tsv` and a contact sheet of the worst files (Corel's preview beside ours) to `preview-check.png`. Many of Corel's previews are themselves stale or wrong, and they drop thin lines, so treat the list as files to look at, not failures.
+To find drawings that may decode wrongly, `./gradlew previewCheckAll` compares every CCX file with the 96 px preview CorelDRAW stored in it and ranks the files that differ most, by shape (ink where the other has none) and by colour. The ranking goes to `~/.corelgallery/preview-check.tsv` and a contact sheet of the worst files (Corel's preview beside ours) to `preview-check.png`. Many of Corel's previews are themselves stale or wrong, and they drop thin lines, so treat the list as files to look at, not failures. Differences already explained are listed in `src/tools/resources/gallery/tools/preview-differences.tsv`, and line art is recognised by its style keyword; both are set aside so new problems come first.
 
 ## License
 MIT, see [LICENSE](LICENSE). This covers the code only. Corel Gallery's artwork, keyword database and `swi32.dll` belong to Corel and are not included; the app reads them from your own discs.

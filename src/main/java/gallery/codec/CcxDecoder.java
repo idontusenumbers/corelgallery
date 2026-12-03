@@ -135,6 +135,13 @@ public final class CcxDecoder {
         Rectangle2D contentBounds();
     }
 
+    /** {@code b} grown by half {@code pen}'s width, as far as its outline reaches past the path (G1's thick letters). */
+    static Rectangle2D withPen(Rectangle2D b, VectorDrawing.Pen pen) {
+        if (pen == null) return b;
+        double h = pen.drawnWidth() / 2;
+        return new Rectangle2D.Double(b.getX() - h, b.getY() - h, b.getWidth() + 2 * h, b.getHeight() + 2 * h);
+    }
+
     /** Builds a VectorDrawing: one Path2D per shape. */
     private static final class PathSink implements Sink {
         final List<VectorDrawing.Item> items = new ArrayList<>();
@@ -158,7 +165,7 @@ public final class CcxDecoder {
         @Override public Rectangle2D contentBounds() {
             Rectangle2D u = null;
             for (VectorDrawing.Item it : items) {
-                Rectangle2D b = it.path().getBounds2D();
+                Rectangle2D b = withPen(it.path().getBounds2D(), it.pen());
                 u = u == null ? b : u.createUnion(b);
             }
             return u;
@@ -510,7 +517,10 @@ public final class CcxDecoder {
             if (r.length >= 3) CORRECTIONS.computeIfAbsent(Integer.parseInt(r[0].trim()), k -> new ArrayList<>()).add(r);
     }
 
-    /** The corrections listed for this file (the first {@code len} bytes of {@code d}) of {@code kind}, e.g. "pen-width". */
+    /**
+     * The corrections listed for this file (the first {@code len} bytes of {@code d}) of {@code kind}, e.g.
+     * "pen-width": each one's argument ("" for none).
+     */
     private static List<String> corrections(byte[] d, int len, String kind) {
         List<String[]> rows = CORRECTIONS.get(len);
         if (rows == null) return List.of();
@@ -519,9 +529,19 @@ public final class CcxDecoder {
         String hex = String.format("%08x", crc.getValue());
         List<String> out = new ArrayList<>();
         for (String[] r : rows)
-            if (r[1].trim().equalsIgnoreCase(hex) && r[2].startsWith(kind + " ")) out.add(r[2].substring(kind.length() + 1).trim());
+            if (r[1].trim().equalsIgnoreCase(hex) && (r[2].trim().equals(kind) || r[2].startsWith(kind + " ")))
+                out.add(r[2].trim().substring(kind.length()).trim());
         return out;
     }
+
+    /** Whether a file of {@code length} bytes may be one corrections.tsv hides (then {@link #hidden} tells). */
+    public static boolean mayHide(long length) {
+        List<String[]> rows = length > Integer.MAX_VALUE ? null : CORRECTIONS.get((int) length);
+        return rows != null && rows.stream().anyMatch(r -> r[2].trim().equals("hide"));
+    }
+
+    /** Whether corrections.tsv hides file {@code d}: broken beyond repair, so left out of the catalog. */
+    public static boolean hidden(byte[] d) { return !corrections(d, d.length, "hide").isEmpty(); }
 
     /** Pen widths to replace in this file: stored width -> corrected width. */
     private static Map<Integer, Integer> penWidthFixes(byte[] d, int len) {
@@ -579,7 +599,7 @@ public final class CcxDecoder {
         ctx.flushText();
         Rectangle2D box = pageBox[0];
         Rectangle2D drawn = sink.contentBounds();
-        if (drawn != null && ctx.unseen != null) drawn = drawn.createUnion(ctx.unseen);
+        if (drawn != null && ctx.extent != null) drawn = drawn.createUnion(ctx.extent);
         if (box == null || box.getWidth() <= 0 || box.getHeight() <= 0 || pageBox[1] != null || drawn != null && !near(box, drawn)) {
             Rectangle2D u = drawn;
             if (u != null) box = u;
@@ -673,12 +693,17 @@ public final class CcxDecoder {
 
         /** Above 0 while a vector tile's or PowerClip's own art is read: bitmaps in it are part of that art. */
         int tileArt;
-        /** The extent of what is part of the drawing but not drawn: invisible shapes, text boxes (y down), or null. */
-        Rectangle2D unseen;
+        /**
+         * What else belongs to the drawing's extent (y down), or null: invisible shapes and text boxes, which Corel
+         * counted when it framed drawings.
+         */
+        Rectangle2D extent;
 
-        void unseen(int x, int y) {
-            if (unseen == null) unseen = new Rectangle2D.Double(x, -y, 0, 0);
-            else unseen.add(x, -y);
+        /** Adds CMX point (x, y), grown by {@code pad} on every side. */
+        void extent(int x, int y, double pad) {
+            Rectangle2D r = new Rectangle2D.Double(x - pad, -y - pad, 2 * pad, 2 * pad);
+            if (extent == null) extent = r;
+            else extent.add(r);
         }
         /** Where the drawing's text goes, or null; its characters as drawn, {x, y, em size (CMX units), char}. */
         StringBuilder text;
@@ -1151,7 +1176,7 @@ public final class CcxDecoder {
         q = at.next();
         if (fill.kind() == VectorDrawing.Fill.Kind.NONE && pen == null && contents == null) {   // invisible (page frames etc.)
             if (q + 2 <= end)   // still part of the drawing's extent, as Corel framed it
-                for (int i = 0, n = u16(d, q); i < n && q + 6 + 4 * i <= end; i++) c.unseen(s16(d, q + 2 + 4 * i), s16(d, q + 4 + 4 * i));
+                for (int i = 0, n = u16(d, q); i < n && q + 6 + 4 * i <= end; i++) c.extent(s16(d, q + 2 + 4 * i), s16(d, q + 4 + 4 * i), 0);
             return;
         }
         if (q + 2 > end) return;
@@ -1166,6 +1191,11 @@ public final class CcxDecoder {
             if (x1 != x0 && y1 != y0) fill = fill.withBox(box(x0, -y0, x1, -y1));
         }
         if (contents == null) {
+            if (pen == null && flat(d, px, n)) {   // a filled shape with no area: a hairline in its colour, as Windows drew it
+                int rgb = fill.tile() != null ? fill.tile().averageRgb() : fill.stops().isEmpty() ? fill.rgb() : fill.stops().get(fill.stops().size() / 2).rgb();
+                pen = new VectorDrawing.Pen(rgb, 0, false);
+                fill = VectorDrawing.Fill.NONE;
+            }
             Arrow[] ar = pen == null ? null : c.arrows.get(pen);
             byte[] clean = pen == null ? withoutSpurs(d, px, tp, n) : null;
             if (clean != null) emitPath(clean, 0, clean.length / 5 * 4, clean.length / 5, fill, null, sink);
@@ -1195,7 +1225,7 @@ public final class CcxDecoder {
         if (at == null || at.next() + 2 > end) return null;
         AffineTransform t = matrix(c.page, at.next(), end);
         int box = at.next() + (u16(c.page, at.next()) <= 1 ? 2 : 50);   // the text's box, which Corel framed too
-        if (box + 8 <= end) { c.unseen(s16(c.page, box), s16(c.page, box + 2)); c.unseen(s16(c.page, box + 4), s16(c.page, box + 6)); }
+        if (box + 8 <= end) { c.extent(s16(c.page, box), s16(c.page, box + 2), 0); c.extent(s16(c.page, box + 4), s16(c.page, box + 6), 0); }
         if (t == null || at.fill().kind() == VectorDrawing.Fill.Kind.NONE && at.pen() == null) return null;
         return new TextState(at.fill(), at.pen(), t);
     }
@@ -1428,7 +1458,7 @@ public final class CcxDecoder {
                 List<int[]> ring = new ArrayList<>();
                 for (int[] p : pts) if (ring.isEmpty() || !same(ring.get(ring.size() - 1), p)) ring.add(p);
                 while (ring.size() > 1 && same(ring.get(0), ring.get(ring.size() - 1))) ring.remove(ring.size() - 1);
-                boolean spur = false;
+                boolean spur = false;   // (a ring of two points is kept: Corel frames such lines in, Z1535, WATRM113)
                 for (boolean found = true; found && ring.size() >= 3; ) {   // drop A, V, A down to A, cyclically
                     found = false;
                     for (int k = 0; k < ring.size() && ring.size() >= 3; k++) {
@@ -1475,6 +1505,20 @@ public final class CcxDecoder {
         double tol = 0.05 * Math.max(box.getWidth(), box.getHeight());
         return Math.abs(box.getMinX() - drawn.getMinX()) < tol && Math.abs(box.getMaxX() - drawn.getMaxX()) < tol
                 && Math.abs(box.getMinY() - drawn.getMinY()) < tol && Math.abs(box.getMaxY() - drawn.getMaxY()) < tol;
+    }
+
+    /**
+     * Whether a shape's points all lie on one horizontal or vertical line: filled, it covers nothing, but Windows (and so
+     * CorelDRAW and its previews) drew such a polygon as a one-pixel line.  GOLF1's sky is hundreds of them, a blend
+     * of flat lines that CorelDRAW showed as a gradient.
+     */
+    private static boolean flat(byte[] d, int px, int n) {
+        boolean sameX = true, sameY = true;
+        for (int i = 1; i < n && (sameX || sameY); i++) {
+            sameX &= s16(d, px + 4 * i) == s16(d, px);
+            sameY &= s16(d, px + 4 * i + 2) == s16(d, px + 2);
+        }
+        return n > 1 && (sameX || sameY);
     }
 
     private static boolean same(int[] a, int[] b) { return a[0] == b[0] && a[1] == b[1]; }
