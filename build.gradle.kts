@@ -5,8 +5,17 @@ plugins {
 group = "gallery"
 version = "2.0"
 
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    // ONNX Runtime (MIT): runs the CLIP model for visual keywords; the jar carries its native libraries
+    implementation("com.microsoft.onnxruntime:onnxruntime:1.32.0")
+}
+
 java {
-    // no dependencies; runs on any JDK 17+
+    // runs on any JDK 17+
     sourceCompatibility = JavaVersion.VERSION_17
     targetCompatibility = JavaVersion.VERSION_17
 }
@@ -45,6 +54,11 @@ tasks.register<JavaExec>("thumbnailCheckAll") {
     toolTask("ThumbnailCheck", "all")
 }
 
+tasks.register<JavaExec>("previewCheckAll") {
+    description = "Compares every CCX file's embedded preview with our render and ranks the files that differ most (all processors)"
+    toolTask("PreviewCheck", "all")
+}
+
 tasks.register<JavaExec>("regressionRecord") {
     description = "Records checksums of every output (render, thumbnail, SVG, PDF, EPS, WMF) as the regression baseline; -Pfiles=all|N"
     toolTask("RegressionCheck", "record", providers.gradleProperty("files").getOrElse("3000"))
@@ -66,4 +80,8 @@ tasks.jar {
     manifest {
         attributes("Main-Class" to "gallery.Main")
     }
+    // one runnable jar: the dependencies go inside it
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    from(configurations.runtimeClasspath.map { cp -> cp.map { if (it.isDirectory) it else zipTree(it) } })
+    exclude("META-INF/*.SF", "META-INF/*.DSA", "META-INF/*.RSA", "**/*.dSYM/**")
 }

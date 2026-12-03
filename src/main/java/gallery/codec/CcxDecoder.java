@@ -203,19 +203,6 @@ public final class CcxDecoder {
 
     // ------------------------------------------------------------------ resource tables
 
-    /** The data rows of a text resource next to this class: blank lines and # comments left out; empty if missing. */
-    private static List<String> resourceRows(String name) {
-        List<String> rows = new ArrayList<>();
-        try (var in = CcxDecoder.class.getResourceAsStream(name)) {
-            if (in != null)
-                for (String line : new String(in.readAllBytes(), java.nio.charset.StandardCharsets.US_ASCII).split("\n"))
-                    if (!line.isBlank() && !line.startsWith("#")) rows.add(line.trim());
-        } catch (IOException e) {
-            rows.clear();
-        }
-        return rows;
-    }
-
     private static int rgb(double r, double g, double b) {
         return (int) Math.round(r) << 16 | (int) Math.round(g) << 8 | (int) Math.round(b);
     }
@@ -223,7 +210,7 @@ public final class CcxDecoder {
     private static int[] pantones;
 
     /**
-     * A Pantone colour: its number's RGB from the table measured from Corel's previews (resource pantone.txt; a number
+     * A Pantone colour: its number's RGB from the table measured from Corel's previews (resource pantone.tsv; a number
      * not in it takes a listed one at most 2 away, as neighbouring numbers are similar colours, else grey), mixed with
      * white by the tint (percent).  CorelDRAW numbers its Pantone palette differently from libcdr's table, and the
      * discs carry only the Hexachrome palette, so the colours were measured: see STATUS.md.
@@ -242,8 +229,7 @@ public final class CcxDecoder {
     private static synchronized int[] pantoneTable() {
         if (pantones != null) return pantones;
         List<Integer> table = new ArrayList<>();   // without the resource: every Pantone colour grey at its tint
-        for (String row : resourceRows("pantone.txt")) {
-            String[] f = row.split(" ");
+        for (String[] f : gallery.Tsv.rows(CcxDecoder.class, "pantone.tsv")) {
             int number = Integer.parseInt(f[0]);
             while (table.size() <= number) table.add(-1);
             table.set(number, Integer.parseInt(f[1], 16));
@@ -260,7 +246,7 @@ public final class CcxDecoder {
     }
 
     private static volatile CmykLook cmykLook = CmykLook.VIEWER;
-    private static int[] corelCmyk;   // CorelDRAW's look: a 9^4 grid, C slowest, from cmyk-coreldraw.txt
+    private static int[] corelCmyk;   // CorelDRAW's look: a 9^4 grid, C slowest, from cmyk-coreldraw.tsv
 
     /** Sets the CMYK look for every decode from now on (drawings already decoded keep theirs). */
     public static void setCmykLook(CmykLook look) { cmykLook = look == null ? CmykLook.VIEWER : look; }
@@ -269,7 +255,7 @@ public final class CcxDecoder {
 
     private static synchronized int[] corelCmykTable() {
         if (corelCmyk != null) return corelCmyk;
-        int[] t = resourceRows("cmyk-coreldraw.txt").stream().flatMap(r -> Arrays.stream(r.split(" ")))
+        int[] t = gallery.Tsv.rows(CcxDecoder.class, "cmyk-coreldraw.tsv").stream().flatMap(Arrays::stream)
                 .mapToInt(v -> Integer.parseInt(v, 16)).toArray();
         return corelCmyk = t.length == 9 * 9 * 9 * 9 ? t : new int[0];
     }
@@ -516,10 +502,13 @@ public final class CcxDecoder {
 
     // ------------------------------------------------------------------ decode
 
-    public static VectorDrawing decode(byte[] d) throws IOException {
+    public static VectorDrawing decode(byte[] d) throws IOException { return decode(d, null); }
+
+    /** As {@link #decode(byte[])}, also appending the drawing's text (its runs separated by spaces) to {@code text}. */
+    public static VectorDrawing decode(byte[] d, StringBuilder text) throws IOException {
         try (Scratch s = new Scratch(false)) {
             PathSink sink = new PathSink();
-            Rectangle2D bounds = decode(d, d.length, s, sink);
+            Rectangle2D bounds = decode(d, d.length, s, sink, text);
             return new VectorDrawing(bounds, sink.items);
         }
     }
@@ -530,11 +519,11 @@ public final class CcxDecoder {
      */
     public static CompactDrawing decodeCompact(byte[] d, int len, Scratch s) throws IOException {
         s.builder.reset();
-        Rectangle2D bounds = decode(d, len, s, s.builder);
+        Rectangle2D bounds = decode(d, len, s, s.builder, null);
         return s.builder.build(bounds);
     }
 
-    private static Rectangle2D decode(byte[] d, int len, Scratch s, Sink sink) throws IOException {
+    private static Rectangle2D decode(byte[] d, int len, Scratch s, Sink sink, StringBuilder text) throws IOException {
         Map<String, Chunk> top = topLevel(d, len);
         int plen = pageBlock(d, len, top, s);
         byte[] page = s.page;
@@ -552,7 +541,9 @@ public final class CcxDecoder {
         Rectangle2D[] pageBox = new Rectangle2D[2];   // [1] set when a proc chunk was expanded
         Ctx ctx = new Ctx(page, psz, plen, jumpBase(top), cols, outlinePens);
         ctx.arrows.putAll(arrows);
+        ctx.text = text;
         records(ctx, 8, psz, sink, pageBox, 0);
+        ctx.flushText();
         Rectangle2D box = pageBox[0];
         if (box == null || box.getWidth() <= 0 || box.getHeight() <= 0 || pageBox[1] != null) {
             Rectangle2D u = sink.contentBounds();
@@ -647,6 +638,34 @@ public final class CcxDecoder {
 
         /** Above 0 while a vector tile's or PowerClip's own art is read: bitmaps in it are part of that art. */
         int tileArt;
+        /** Where the drawing's text goes, or null; its characters as drawn, {x, y, em size (CMX units), char}. */
+        StringBuilder text;
+        final List<double[]> chars = new ArrayList<>();
+
+        /**
+         * Writes one text object's characters to {@link #text} in reading order: lines by baseline (top first), each left
+         * to right, a space where a line or a wide gap breaks it.  Runs are stored by style, not by position (a map's
+         * small capitals are one run, the lower case another), so the characters' places put them back together.
+         */
+        void flushText() {
+            if (text == null || chars.isEmpty()) return;
+            chars.sort((a, b) -> Double.compare(b[1], a[1]));
+            List<List<double[]>> lines = new ArrayList<>();
+            for (double[] ch : chars) {
+                List<double[]> line = lines.isEmpty() ? null : lines.get(lines.size() - 1);
+                if (line == null || Math.abs(line.get(0)[1] - ch[1]) > 0.4 * Math.max(ch[2], line.get(0)[2])) lines.add(line = new ArrayList<>());
+                line.add(ch);
+            }
+            for (List<double[]> line : lines) {
+                line.sort((a, b) -> Double.compare(a[0], b[0]));
+                if (!text.isEmpty()) text.append(' ');
+                for (int i = 0; i < line.size(); i++) {
+                    if (i > 0 && line.get(i)[0] - line.get(i - 1)[0] > 1.5 * Math.max(line.get(i)[2], line.get(i - 1)[2])) text.append(' ');
+                    text.append((char) line.get(i)[3]);
+                }
+            }
+            chars.clear();
+        }
 
         Ctx(byte[] page, int psz, int plen, long base, int[] cols, VectorDrawing.Pen[] pens) {
             this.page = page;
@@ -789,6 +808,7 @@ public final class CcxDecoder {
                 text = textGroup(c, p + hdr, end, depth);
             } else if (code == -73) {
                 text = null;
+                c.flushText();   // each text object read on its own (a shadow copy must not interleave with its text)
             } else if (code == -85 && text != null) {
                 text.style(page, p + hdr, end);
             } else if (code == -65 && text != null) {
@@ -1160,8 +1180,13 @@ public final class CcxDecoder {
             Font f = c.font(font).deriveFont((float) size);
             java.awt.font.FontRenderContext frc = new java.awt.font.FontRenderContext(null, true, true);
             Path2D.Double all = new Path2D.Double(Path2D.WIND_NON_ZERO);
+            double em = size * Math.sqrt(Math.abs(toCmx.getDeterminant()));
             for (int i = 0; i < n; i++) {
                 char ch = windows1252((char) u16(d, q + 2 + 2 * i));
+                if (c.text != null) {
+                    java.awt.geom.Point2D at = toCmx.transform(new java.awt.geom.Point2D.Double(s16(d, q + 2 + 2 * n + 4 * i), s16(d, q + 4 + 2 * n + 4 * i)), null);
+                    c.chars.add(new double[]{at.getX(), at.getY(), em, ch == 0 ? ' ' : ch});
+                }
                 if (Character.isWhitespace(ch) || ch == 0) continue;
                 int o = q + 2 + 2 * n + 4 * i;
                 java.awt.Shape glyph = f.createGlyphVector(frc, new char[]{ch}).getOutline();
@@ -1221,7 +1246,7 @@ public final class CcxDecoder {
         Path2D whole = shape.items.get(0).path();
         List<double[]> segs = segments(whole);
         if (segs.size() < 2) { sink.shape(whole, fill, pen); return; }
-        double w = pen.width() * (pen.nib() == null ? 1 : Math.sqrt(Math.abs(pen.nib().getDeterminant())));
+        double w = pen.drawnWidth();
         double k = 2 * Math.max(w, 14) / 1000;
         // CorelDRAW shortens the line by sliding each arrowed end node back along its direction, the arrow's tip at the
         // old node; when an end has not that much room (its neighbouring point is nearer than the pullback, or the two
@@ -1335,6 +1360,7 @@ public final class CcxDecoder {
         // a move is passed on only when a segment follows it: text converted to curves ends each letter with a lone
         // move to the text's origin, which would otherwise stretch the shape's bounds; a shape with no segment at
         // all is not passed on
+        pen = cornersFor(pen, d, px, n);
         boolean begun = false, open = false, moved = false;
         int mx = 0, my = 0;
         for (int i = 0; i < n; ) {
@@ -1359,6 +1385,24 @@ public final class CcxDecoder {
             i = last + 1;
         }
         if (begun) sink.end();
+    }
+
+    /**
+     * {@code pen} with round corners where mitred ones make no sense: an outline wider than the shape it outlines
+     * (BORD10_'s 74-unit outlines on 30-unit squiggles).  There every sharp turn, mostly the turns inside tiny curve
+     * segments, mitres into a long spike; Corel's own renderers draw those spikes, each a little differently, but the
+     * artist plainly never meant them.  The shape's size is the box around its points, control points included.
+     */
+    private static VectorDrawing.Pen cornersFor(VectorDrawing.Pen pen, byte[] d, int px, int n) {
+        if (pen == null || pen.join() != java.awt.BasicStroke.JOIN_MITER || n <= 2) return pen;   // one segment: no corners
+        int x0 = Integer.MAX_VALUE, y0 = Integer.MAX_VALUE, x1 = Integer.MIN_VALUE, y1 = Integer.MIN_VALUE;
+        for (int i = 0; i < n; i++) {
+            int x = s16(d, px + 4 * i), y = s16(d, px + 4 * i + 2);
+            x0 = Math.min(x0, x); x1 = Math.max(x1, x);
+            y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+        }
+        int side = Math.min(x1 - x0, y1 - y0);   // 0: a straight line, which has no corners to spike
+        return side > 0 && pen.drawnWidth() > side ? pen.withJoin(java.awt.BasicStroke.JOIN_ROUND) : pen;
     }
 
     /** A closed subpath carries its 0x08 flag on its last segment; close only there. */

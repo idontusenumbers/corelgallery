@@ -6,7 +6,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Builds CorelDRAW's CMYK to RGB conversion ({@code src/main/resources/gallery/codec/cmyk-coreldraw.txt}) from the
+ * Builds CorelDRAW's CMYK to RGB conversion ({@code src/main/resources/gallery/codec/cmyk-coreldraw.tsv}) from the
  * output of {@link ColourSamples}.  CorelDRAW drew the previews soft-proofed (its colour manager: Kodak SWOP Proofer
  * CMYK - Coated Stock, on a generic gamma 2.2 monitor, per the Gallery viewer's profiles.ccm), so RGB colours are
  * altered in them too (pure red shows as 222,47,43).  To keep CMYK and RGB shapes consistent, two models are fitted:
@@ -63,7 +63,7 @@ public final class CmykTable {
                         double[] p = f.at(new double[]{c / (LUT - 1.0), m / (LUT - 1.0), y / (LUT - 1.0), k / (LUT - 1.0)});
                         int out = 0;
                         for (int ch = 0; ch < 3; ch++) out = out << 8 | invert(tone[ch], p[ch]);
-                        row.append(k > 0 ? " " : "").append(String.format("%06x", out));
+                        row.append(k > 0 ? "\t" : "").append(String.format("%06x", out));
                     }
                     System.out.println(row);
                 }

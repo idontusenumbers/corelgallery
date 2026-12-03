@@ -123,6 +123,12 @@ public final class VectorDrawing implements Drawing {
         /** A calligraphic pen: its nib is not round (see {@link #nib}). */
         public boolean calligraphic() { return nib != null; }
 
+        /** The line's width in drawing units, a calligraphic nib's scaling included. */
+        public double drawnWidth() { return width * (nib == null ? 1 : Math.sqrt(Math.abs(nib.getDeterminant()))); }
+
+        /** This pen with corners drawn as {@code join} instead. */
+        public Pen withJoin(int join) { return join == this.join ? this : new Pen(rgb, width, behind, cap, join, dash, nib); }
+
         /** Dash and gap lengths in drawing units for a line {@code w} wide (an even count), or null for a solid line. */
         public float[] dashArray(double w) {
             if (dash == null || dash.length == 0) return null;

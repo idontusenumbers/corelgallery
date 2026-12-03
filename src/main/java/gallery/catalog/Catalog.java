@@ -23,6 +23,20 @@ public final class Catalog {
                                Map<String, List<String>> samples) implements Serializable {}
 
     /** Which kinds of files a search should return. */
+    /** Where a search term may match: the kinds of keyword an item has. */
+    public enum KeywordSource {
+        FILE_NAME("File name"), FILE_PATH("File path (folders)"), COREL("Corel keywords"), TEXT("Text in drawings"),
+        COLOUR("Colours"), STYLE("Style"), VISUAL("Visual (CLIP)");
+
+        public final String label;
+        KeywordSource(String label) { this.label = label; }
+        /** Score of a match, beside a file name's 3 and Corel's 6 (exact) or 4 (prefix). */
+        int score() { return switch (this) { case TEXT -> 3; case COLOUR, STYLE, VISUAL -> 2; default -> 1; }; }
+    }
+
+    /** Text, colour, style (from {@link #computePictureKeywords}) and visual keywords (from {@link #computeVisualKeywords}). */
+    private volatile Map<KeywordSource, Map<ClipartItem, String[]>> pictureWords = new EnumMap<>(KeywordSource.class);
+
     public enum Filter {
         ALL("All types"), VECTOR("Vector clipart"), IMAGES("Photos & bitmaps"), WEBART("Web art (GIF)");
         private final String label;
@@ -188,18 +202,11 @@ public final class Catalog {
     private static final Map<String, String> TABLE = new HashMap<>(), KEYWORDS = new HashMap<>();
 
     static {
-        try (InputStream in = Catalog.class.getResourceAsStream("folder-names.tsv")) {
-            if (in != null) {
-                for (String line : new String(in.readAllBytes(), StandardCharsets.UTF_8).split("\\r?\\n")) {
-                    if (line.isBlank() || line.startsWith("#")) continue;
-                    String[] col = line.split("\t", 3);
-                    if (col.length < 2 || col[0].isEmpty()) continue;
-                    String key = col[0].toLowerCase(Locale.ROOT);
-                    TABLE.put(key, col[1].trim());
-                    if (col.length == 3 && !col[2].isBlank()) KEYWORDS.put(key, col[2].trim());
-                }
-            }
-        } catch (IOException ignored) {
+        for (String[] col : gallery.Tsv.rows(Catalog.class, "folder-names.tsv")) {
+            if (col.length < 2 || col[0].isEmpty()) continue;
+            String key = col[0].toLowerCase(Locale.ROOT);
+            TABLE.put(key, col[1].trim());
+            if (col.length > 2 && !col[2].isBlank()) KEYWORDS.put(key, col[2].trim());
         }
     }
 
@@ -524,7 +531,7 @@ public final class Catalog {
 
     // ---------------------------------------------------------------- duplicate previews
 
-    public interface DupProgress { void update(String phase, int done, int total); }
+    public interface Progress { void update(String phase, int done, int total); }
 
     private volatile Duplicates dupes;
 
@@ -560,7 +567,7 @@ public final class Catalog {
     }
 
     /** Loads the cached duplicate groups, or works them out (reads the preview of every CCX file). Blocking. */
-    public void computeDuplicates(DupProgress progress) {
+    public void computeDuplicates(Progress progress) {
         String sig = dupSignature();
         if (readCache("dupes.ser") instanceof Duplicates d && d.version == Duplicates.VERSION && d.signature.equals(sig)) {
             dupes = d;
@@ -573,9 +580,239 @@ public final class Catalog {
         dupes = d;
     }
 
+    // ---------------------------------------------------------------- keywords from the pictures
+
+    private List<ClipartItem> indexItems(java.util.function.Predicate<ClipartItem> p) {
+        List<ClipartItem> out = new ArrayList<>();
+        for (Indexed ix : index) if (p.test(ix.item())) out.add(ix.item());
+        return out;
+    }
+
+    /** The cache file's contents when made for the current discs with {@code signature}, else null. */
+    private PictureKeywords.Store cachedStore(String file, String signature) {
+        return readCache(file) instanceof PictureKeywords.Store s && s.version() == PictureKeywords.VERSION
+                && s.signature().equals(signature) ? s : null;
+    }
+
+    /** Each drawing's render fingerprint, from the last text, colour and style pass. */
+    private volatile Map<ClipartItem, Integer> renders = Map.of();
+
+    /** The visual keywords to keep from {@code s}: those of pictures whose render has not changed since. */
+    private Map<ClipartItem, String[]> stillValid(PictureKeywords.Store s) {
+        Map<ClipartItem, String[]> v = new java.util.concurrent.ConcurrentHashMap<>(s.words().getOrDefault(KeywordSource.VISUAL, Map.of()));
+        if (s.renders() != null)   // older files kept no fingerprints: kept as they are
+            v.keySet().removeIf(it -> s.renders().containsKey(it) && renders.containsKey(it) && !s.renders().get(it).equals(renders.get(it)));
+        return v;
+    }
+
+    /** The visual cache for {@code words}: with the fingerprints of the renders they were made from. */
+    private PictureKeywords.Store visualStore(Map<ClipartItem, String[]> words) {
+        return new PictureKeywords.Store(PictureKeywords.VERSION, dupSignature(), Map.of(KeywordSource.VISUAL, new HashMap<>(words)),
+                renders.isEmpty() ? null : renders);
+    }
+
+    private void putWords(Map<KeywordSource, Map<ClipartItem, String[]>> w) {
+        Map<KeywordSource, Map<ClipartItem, String[]>> m = new EnumMap<>(pictureWords);
+        m.putAll(w);
+        pictureWords = m;
+    }
+
+    /**
+     * Loads the cached text, colour and style keywords of the vector drawings, or works them out (decodes and renders
+     * every CCX file, on every processor, about 11 s): again whenever the drawing code changes ({@link #drawingCode}).
+     * Then loads the visual keywords made so far, dropping those of pictures whose render has changed since (the
+     * next visual scan redoes them).  Blocking.
+     */
+    public void computePictureKeywords(Progress progress) throws InterruptedException {
+        String sig = dupSignature() + "#" + drawingCode();
+        PictureKeywords.Store p = cachedStore("pictures.ser", sig);
+        if (p == null) {
+            Map<ClipartItem, Integer> r = new java.util.concurrent.ConcurrentHashMap<>();
+            var w = PictureKeywords.fromDrawings(this, indexItems(it -> it.ext().equals("ccx") || it.ext().equals("cmx")), r, progress);
+            p = new PictureKeywords.Store(PictureKeywords.VERSION, sig, w, new HashMap<>(r));
+            writeCache("pictures.ser", p);
+        }
+        renders = p.renders() == null ? Map.of() : p.renders();
+        PictureKeywords.Store v = cachedStore("visual.ser", dupSignature());
+        synchronized (this) {   // a visual scan already running keeps its own map
+            putWords(p.words());
+            if (v != null && !pictureWords.containsKey(KeywordSource.VISUAL)) {
+                Map<ClipartItem, String[]> kept = stillValid(v);
+                putWords(Map.of(KeywordSource.VISUAL, kept));
+                if (kept.size() < v.words().getOrDefault(KeywordSource.VISUAL, Map.of()).size() || v.renders() == null)
+                    writeCache("visual.ser", visualStore(kept));
+            }
+        }
+    }
+
+    /**
+     * A fingerprint of the code that turns files into pictures (the decoders, the drawing model and renderer, the
+     * keyword rules): the class files of gallery.codec and gallery.drawing, PictureKeywords and DiscFonts, from the
+     * jar or the classes folder.  Rebuilding unchanged code keeps it; any change to them gives a new one.
+     */
+    static String drawingCode() {
+        String[] parts = {"gallery/codec/", "gallery/drawing/", "gallery/catalog/PictureKeywords", "gallery/catalog/DiscFonts"};
+        try {
+            java.util.zip.CRC32 crc = new java.util.zip.CRC32();
+            Path src = Path.of(Catalog.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+            if (Files.isDirectory(src)) {
+                try (var files = Files.walk(src)) {
+                    for (Path f : files.filter(Files::isRegularFile).sorted().toList()) {
+                        String name = src.relativize(f).toString().replace('\\', '/');
+                        if (Arrays.stream(parts).anyMatch(name::startsWith)) { crc.update(name.getBytes(StandardCharsets.UTF_8)); crc.update(Files.readAllBytes(f)); }
+                    }
+                }
+            } else {
+                try (var jar = new java.util.jar.JarFile(src.toFile())) {
+                    jar.stream().filter(e -> Arrays.stream(parts).anyMatch(e.getName()::startsWith)).sorted(Comparator.comparing(java.util.zip.ZipEntry::getName))
+                            .forEach(e -> { crc.update(e.getName().getBytes(StandardCharsets.UTF_8)); crc.update(Long.toString(e.getCrc()).getBytes(StandardCharsets.US_ASCII)); });
+                }
+            }
+            return Long.toHexString(crc.getValue());
+        } catch (Exception e) {
+            return "unknown";   // the caches are then kept across code changes
+        }
+    }
+
+    /** Where the CLIP model is kept (downloaded on request, never bundled). */
+    public Path visualModelDir() { return home.resolve("clip"); }
+
+    public boolean hasVisualModel() { return gallery.vision.Clip.available(visualModelDir()); }
+
+    /** Downloads the CLIP model (about 155 MB); {@code bytes} hears the running total. */
+    public void downloadVisualModel(java.util.function.LongConsumer bytes) throws IOException {
+        gallery.vision.Clip.download(visualModelDir(), bytes);
+    }
+
+    /** How many items have visual keywords, and how many could. */
+    public int[] visualCoverage() {
+        Map<ClipartItem, String[]> v = pictureWords.getOrDefault(KeywordSource.VISUAL, Map.of());
+        return new int[]{v.size(), index.size()};
+    }
+
+    /**
+     * Works out what CLIP sees in every picture (vectors and photos, not web art): its best-matching Corel keywords
+     * (those given to at least 3 files).  Resumes where an earlier, cancelled scan stopped; saves as it goes.
+     * Needs the model ({@link #hasVisualModel}).  Blocking; stops early when {@code cancelled} says so.
+     */
+    public void computeVisualKeywords(Progress progress, java.util.function.BooleanSupplier cancelled) throws Exception {
+        CorelIndex ci = corel;
+        if (ci == null) throw new IOException("Visual keywords use Corel's keyword list, from disc 1: add it first");
+        Map<ClipartItem, String[]> into;
+        synchronized (this) {
+            PictureKeywords.Store cached = pictureWords.containsKey(KeywordSource.VISUAL) ? null : cachedStore("visual.ser", dupSignature());
+            into = new java.util.concurrent.ConcurrentHashMap<>(pictureWords.getOrDefault(KeywordSource.VISUAL,
+                    cached == null ? Map.of() : stillValid(cached)));
+            putWords(Map.of(KeywordSource.VISUAL, into));
+        }
+        // drawings first (about 15 a second), then ordinary bitmaps, then .wi photos (each decoded by the emulated
+        // swi32.dll: much slower), so most of the library is covered early
+        List<ClipartItem> items = indexItems(it -> true);
+        items.sort(Comparator.comparingInt(it -> it.isVector() ? 0 : it.ext().equals("wi") ? 2 : 1));
+        PictureKeywords.visual(this, items, ci.commonWords(3), visualModelDir(), into, progress, cancelled,
+                () -> writeCache("visual.ser", visualStore(into)));
+    }
+
+    /** Each item's place in the index (for its Corel keywords); rebuilt with the index. */
+    private volatile Map<ClipartItem, Indexed> byItem = Map.of();
+
+    /** An item's Corel and visual keywords, without repeats. */
+    private Set<String> keywordSet(ClipartItem it, CorelIndex ci, Map<ClipartItem, String[]> visual) {
+        Set<String> out = new LinkedHashSet<>();
+        Indexed ix = byItem.get(it);
+        if (ci != null && ix != null && ix.lst() >= 0) out.addAll(ci.keywordsOf(ix.lst()));
+        String[] v = visual.get(it);
+        if (v != null) out.addAll(Arrays.asList(v));
+        return out;
+    }
+
+    /**
+     * One form for keywords that differ only in case, surrounding punctuation, a possessive or a plural: "c." and "c",
+     * "baby", "baby's" and "babies" are one keyword.  Plurals are undone by rule ("ies" -> "y"; "es" after s, x, z,
+     * ch, sh; a final "s" except after s, u or i), which keeps "glass", "bus" and "tennis" whole; keyword-singulars.tsv covers
+     * the words those rules get wrong ("news", "series", "children", "leaves").
+     */
+    static String keywordKey(String word) { return KEYWORD_KEYS.computeIfAbsent(word, Catalog::makeKeywordKey); }
+
+    private static final Map<String, String> KEYWORD_KEYS = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** Words the plural rules would get wrong (keyword-singulars.tsv): their singular, or themselves where they have none. */
+    private static final Map<String, String> IRREGULAR = new HashMap<>();
+    static {
+        for (String[] col : gallery.Tsv.rows(Catalog.class, "keyword-singulars.tsv"))
+            IRREGULAR.put(col[0], col.length > 1 && !col[1].isBlank() ? col[1] : col[0]);
+    }
+
+    private static String makeKeywordKey(String word) {
+        String w = word.toLowerCase(Locale.ROOT).replaceAll("^[^\\p{L}\\p{N}]+|[^\\p{L}\\p{N}]+$", "");
+        if (w.endsWith("'s") || w.endsWith("’s")) w = w.substring(0, w.length() - 2);
+        String irregular = IRREGULAR.get(w);
+        if (irregular != null) return irregular;
+        if (w.length() > 4 && w.endsWith("ies")) return w.substring(0, w.length() - 3) + "y";
+        if (w.length() > 4 && w.endsWith("es") && w.matches(".*(s|x|z|ch|sh)es")) return w.substring(0, w.length() - 2);
+        if (w.length() > 3 && w.endsWith("s") && !w.matches(".*(s|u|i)s")) return w.substring(0, w.length() - 1);
+        return w;
+    }
+
+    /**
+     * The Corel and visual keywords of {@code items}, alphabetically, each with {how many of the items have it, how many
+     * of those have it as a visual keyword}.  Variants of a keyword ({@link #keywordKey}) are counted as one, under the
+     * spelling most of the items use.
+     */
+    public SortedMap<String, int[]> keywordCounts(List<ClipartItem> items) {
+        CorelIndex ci = corel;
+        Map<ClipartItem, String[]> visual = pictureWords.getOrDefault(KeywordSource.VISUAL, Map.of());
+        Map<String, int[]> byKey = new HashMap<>();
+        Map<String, Map<String, Integer>> spellings = new HashMap<>();
+        Set<String> keys = new HashSet<>();
+        for (ClipartItem it : items) {
+            keys.clear();
+            for (String k : keywordSet(it, ci, visual)) {
+                String key = keywordKey(k);
+                if (key.isEmpty()) continue;
+                spellings.computeIfAbsent(key, z -> new HashMap<>()).merge(k, 1, Integer::sum);
+                if (keys.add(key)) byKey.computeIfAbsent(key, z -> new int[2])[0]++;
+            }
+            String[] v = visual.get(it);
+            if (v != null) {
+                Set<String> vk = new HashSet<>();
+                for (String k : v) {
+                    String key = keywordKey(k);
+                    if (!key.isEmpty() && vk.add(key)) byKey.get(key)[1]++;
+                }
+            }
+        }
+        SortedMap<String, int[]> out = new TreeMap<>();
+        byKey.forEach((key, n) -> out.put(Collections.max(spellings.get(key).entrySet(),
+                Map.Entry.<String, Integer>comparingByValue().thenComparing(Map.Entry.comparingByKey(Comparator.reverseOrder()))).getKey(), n));
+        return out;
+    }
+
+    /** The items among {@code items} that have {@code keyword} or a variant of it (Corel's or a visual one). */
+    public List<ClipartItem> withKeyword(List<ClipartItem> items, String keyword) {
+        CorelIndex ci = corel;
+        Map<ClipartItem, String[]> visual = pictureWords.getOrDefault(KeywordSource.VISUAL, Map.of());
+        String key = keywordKey(keyword);
+        List<ClipartItem> out = new ArrayList<>();
+        for (ClipartItem it : items)
+            for (String k : keywordSet(it, ci, visual))
+                if (keywordKey(k).equals(key)) { out.add(it); break; }
+        return out;
+    }
+
+    /** The keywords worked out from an item's picture, by source (empty where it has none). */
+    public Map<KeywordSource, List<String>> pictureKeywordsOf(ClipartItem item) {
+        Map<KeywordSource, List<String>> out = new EnumMap<>(KeywordSource.class);
+        pictureWords.forEach((src, m) -> {
+            String[] w = m.get(item);
+            if (w != null && w.length > 0) out.put(src, List.of(w));
+        });
+        return out;
+    }
+
     // ---------------------------------------------------------------- index & search
 
-    private static String[] tokens(String s) {
+    static String[] tokens(String s) {
         List<String> out = new ArrayList<>();
         // split camelCase first ("GetWell" -> "Get Well"), then on punctuation and letter/digit boundaries
         String spaced = s.replaceAll("(?<=\\p{Ll})(?=\\p{Lu})", " ");
@@ -682,6 +919,9 @@ public final class Catalog {
         }
         index = idx;
         lstToIdx = map;
+        Map<ClipartItem, Indexed> by = new HashMap<>(idx.size() * 2);
+        for (Indexed ix : idx) by.put(ix.item(), ix);
+        byItem = by;
     }
 
     /**
@@ -703,6 +943,8 @@ public final class Catalog {
             if (t.startsWith(term) || (singular != null && t.startsWith(singular))) return true;
             // 8.3 truncation: folder "Christma" should match the search "christmas"
             if (t.length() == 8 && term.length() > 8 && term.startsWith(t)) return true;
+            // a tag of several words ("line art") matches any of them
+            if (t.indexOf(' ') > 0) for (String w : t.split(" ")) if (w.startsWith(term)) return true;
         }
         return false;
     }
@@ -754,7 +996,7 @@ public final class Catalog {
     }
 
     private Category buildTree(Map<String, Integer> counts) {
-        Category root = new Category("All items", "");
+        Category root = new Category("Categories", "");
         Map<String, Category> byKey = new HashMap<>();
         byKey.put("", root);
         for (Map.Entry<String, Integer> en : counts.entrySet()) {
@@ -842,7 +1084,19 @@ public final class Catalog {
 
     /** Like {@link #search(String, Filter)}, restricted to one folder (null or "" = everything). */
     public List<ClipartItem> search(String query, Filter filter, String category) {
+        return search(query, filter, category, EnumSet.allOf(KeywordSource.class));
+    }
+
+    /** As {@link #search(String, Filter, String)}, matching terms only against the {@code sources} chosen. */
+    public List<ClipartItem> search(String query, Filter filter, String category, Set<KeywordSource> sources) {
         if (filter == Filter.WEBART) return searchWebArt(query, category);
+        boolean names = sources.contains(KeywordSource.FILE_NAME), paths = sources.contains(KeywordSource.FILE_PATH);
+        List<Map<ClipartItem, String[]>> extra = new ArrayList<>();
+        List<KeywordSource> extraSrc = new ArrayList<>();
+        for (KeywordSource src : List.of(KeywordSource.TEXT, KeywordSource.COLOUR, KeywordSource.STYLE, KeywordSource.VISUAL)) {
+            Map<ClipartItem, String[]> m = pictureWords.get(src);
+            if (sources.contains(src) && m != null && !m.isEmpty()) { extra.add(m); extraSrc.add(src); }
+        }
         List<String> inc = new ArrayList<>(), exc = new ArrayList<>();
         String ext = null;
         for (String t : query.toLowerCase(Locale.ROOT).trim().split("\\s+")) {
@@ -852,7 +1106,7 @@ public final class Catalog {
             else inc.add(t);
         }
         List<Indexed> idx = index;
-        CorelIndex ci = corel;
+        CorelIndex ci = sources.contains(KeywordSource.COREL) ? corel : null;
         int[] l2i = lstToIdx;
         int n = idx.size();
 
@@ -892,16 +1146,24 @@ public final class Catalog {
                 String term = inc.get(t);
                 int s = kw[t] != null ? kw[t][i] : 0;
                 if (term.indexOf('/') >= 0) {   // part of a path, e.g. "business/busin"
-                    if (ix.item().path().toLowerCase(Locale.ROOT).contains(term)) s = Math.max(s, 3);
-                } else if (hit(ix.name(), term)) s = Math.max(s, 3) + (s > 0 ? 1 : 0);
-                else if (s == 0 && hit(ix.dirs(), term)) s = 1;
+                    if (paths && ix.item().path().toLowerCase(Locale.ROOT).contains(term)) s = Math.max(s, 3);
+                } else if (names && hit(ix.name(), term)) s = Math.max(s, 3) + (s > 0 ? 1 : 0);
+                else if (s == 0 && paths && hit(ix.dirs(), term)) s = 1;
+                for (int k = 0; k < extra.size(); k++) {
+                    String[] w = extra.get(k).get(ix.item());
+                    if (w != null && hit(w, term)) s += extraSrc.get(k).score();
+                }
                 if (s == 0) continue outer;
                 score += s;
             }
             for (int t = 0; t < exc.size(); t++) {
                 String e = exc.get(t);
-                if (hit(ix.name(), e) || hit(ix.dirs(), e) || (excKw[t] != null && excKw[t][i])
-                        || e.indexOf('/') >= 0 && ix.item().path().toLowerCase(Locale.ROOT).contains(e)) continue outer;
+                if (names && hit(ix.name(), e) || paths && hit(ix.dirs(), e) || (excKw[t] != null && excKw[t][i])
+                        || paths && e.indexOf('/') >= 0 && ix.item().path().toLowerCase(Locale.ROOT).contains(e)) continue outer;
+                for (Map<ClipartItem, String[]> m : extra) {
+                    String[] w = m.get(ix.item());
+                    if (w != null && hit(w, e)) continue outer;
+                }
             }
             hits.add(new Scored(ix.item(), score));
         }
@@ -912,7 +1174,6 @@ public final class Catalog {
         return out;
     }
 
-    /** Corel's own keywords for an item (empty if the keyword database has none, or isn't loaded). */
     /** For each folder: its most common Corel keywords (across the files in it). Used to work out what a short folder name means. */
     public Map<String, List<String>> topKeywordsByFolder(int n) {
         CorelIndex ci = corel;
@@ -934,13 +1195,11 @@ public final class Catalog {
         return out;
     }
 
+    /** Corel's own keywords for an item (empty if the keyword database has none, or isn't loaded). */
     public List<String> keywordsOf(ClipartItem item) {
         CorelIndex ci = corel;
-        if (ci == null) return List.of();
-        for (Indexed ix : index) {
-            if (ix.item().equals(item)) return ix.lst() < 0 ? List.of() : ci.keywordsOf(ix.lst());
-        }
-        return List.of();
+        Indexed ix = byItem.get(item);
+        return ci == null || ix == null ? List.of() : ci.keywordsOf(ix.lst());
     }
 
     // ---------------------------------------------------------------- report

@@ -9,7 +9,7 @@ import java.util.TreeMap;
 
 /**
  * Measures the Pantone colours (CMX colour model 1) from the previews Corel embedded in each file, and prints them in
- * the format of {@code src/main/resources/gallery/codec/pantone.txt}.  CorelDRAW numbers its Pantone palette
+ * the format of {@code src/main/resources/gallery/codec/pantone.tsv}.  CorelDRAW numbers its Pantone palette
  * differently from libcdr's table (whose entries sit at unrelated numbers), and the discs carry only the Hexachrome
  * palette, so the colours are taken from what Corel drew.
  * <p>
@@ -44,7 +44,7 @@ public final class PantoneTable {
         for (var e : inner.entrySet()) {
             double[] s = e.getValue();
             if (s[3] < (s[4] < 0 ? 2 : 4)) continue;
-            System.out.printf("%d %02x%02x%02x %d %d%n", e.getKey(), c(s[0] / s[3]), c(s[1] / s[3]), c(s[2] / s[3]), (int) s[3], (int) s[4]);
+            System.out.printf("%d\t%02x%02x%02x\t%d\t%d%n", e.getKey(), c(s[0] / s[3]), c(s[1] / s[3]), c(s[2] / s[3]), (int) s[3], (int) s[4]);
         }
         System.exit(0);
     }

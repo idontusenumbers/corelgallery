@@ -3,8 +3,10 @@
 Last updated 2026-11-17. Development notes: design decisions, measurements and known limits.
 
 ## What it is / how to work on it
-- Zero-dependency Java 17+/Swing app, sources in `src/main/java/gallery/` (~5,900 lines, packages below), resources
-  in `src/main/resources/gallery/catalog/` (`folder-names.tsv`, loaded relative to `Catalog`). Gradle 9.5.1 wrapper, configuration cache on
+- Java 17+/Swing app (one dependency, ONNX Runtime, for visual keywords), sources in `src/main/java/gallery/`
+  (packages below). Lookup tables are TSV resources next to the class that loads them, read with `gallery.Tsv`
+  (tab-separated, `#` comments): `catalog/folder-names.tsv`, `catalog/keyword-singulars.tsv` (irregular plurals for the
+  keyword tree), `codec/pantone.tsv`, `codec/cmyk-coreldraw.tsv`, `codec/kernel32-args.tsv` (the x86 emulator's stubs). Gradle 9.5.1 wrapper, configuration cache on
   (`gradle.properties`). Build: `./gradlew build` -> `build/libs/CorelGallery.jar`; run
   `java -jar build/libs/CorelGallery.jar` or `./gradlew run`. No unit tests (`test` is NO-SOURCE).
 - Testing: there are no unit tests. Earlier work used Xvfb + `java.awt.Robot` for screenshots and key/mouse tests,
@@ -27,6 +29,11 @@ Last updated 2026-11-17. Development notes: design decisions, measurements and k
   - `DiscInventory <iso folder>`: file types on the discs, incl. skipped folders; looks for reference vector files.
   - `ThumbnailCheck [files|all] [seed]`: compact thumbnail art vs the full decoder, pixel for pixel, plus memory per
     drawing; on every processor.  `./gradlew thumbnailCheckAll` checks every CCX file.
+  - `PreviewCheck [files|all] [sheet files] [seed]`: each CCX file's embedded preview vs our render at 96 px; scores
+    shape (inked pixels with no ink at or next to the same place in the other image) and colour (mean difference after
+    a 3x3 blur); writes ~/.corelgallery/preview-check.tsv (worst shape first) and a contact sheet preview-check.png.
+    `./gradlew previewCheckAll` runs it on every file.  First run (3,000 files): 2,930 under 0.1; the top of the list is
+    line art whose previews drop thin lines, stale previews (G1), and real candidates (mojiusi, BUDGET2, BTLNOTE).
   - `RegressionCheck record [files|all] | check`: checksums of every output (render at 256 px, thumbnail at 128 px,
     SVG, PDF, EPS, WMF) per file.  Record a baseline before a change (`./gradlew regressionRecord`, -Pfiles=all for
     every file; stored in ~/.corelgallery/regression-baseline.tsv), check after it (`./gradlew regressionCheck`): it
@@ -37,9 +44,9 @@ Last updated 2026-11-17. Development notes: design decisions, measurements and k
   - `FeatureIndex [examples]`: the feature table below (counts and example files for every drawing feature).
   - `RecordDump <path suffix> [first] [count]`: one file's records in order (offset, size, code, first bytes), marking
     where the stream stops making sense; found the JumpAbsolute problem.
-  - `PantoneTable`: measures the Pantone colours from the previews; its output is `gallery/codec/pantone.txt`.
+  - `PantoneTable`: measures the Pantone colours from the previews; its output is `gallery/codec/pantone.tsv`.
   - `ColourSamples [files] [seed]`: how the previews show each file colour (CMYK and RGB), for fitting conversions.
-  - `CmykTable <ColourSamples output>`: fits CorelDRAW's CMYK look; its output is `gallery/codec/cmyk-coreldraw.txt`.
+  - `CmykTable <ColourSamples output>`: fits CorelDRAW's CMYK look; its output is `gallery/codec/cmyk-coreldraw.tsv`.
     (`PreviewColours`, shared by these three: one file's colours as its preview shows them, via an ID render.)
 - Packages (split 2026-11-17; dependencies only point down this list, no cycles):
   - `gallery.source`: `Source` (+ reusable `Source.Buffer`), `IsoSource`, `FolderSource` (readers).
@@ -71,7 +78,8 @@ Last updated 2026-11-17. Development notes: design decisions, measurements and k
 - Corel's own keyword DB (Gallery/Programs/SEARCH.LST + SEARCH.IDX on disc 1): 133,257 files, 21,775 keywords.
 - Own CCX decoder, exports SVG / PDF / EPS / AI / WMF / PNG / original file. .WI photos decode via the Java x86 interpreter.
 - GUI layout: top bar = search field, type filter, **"Only in selected category"** checkbox (off = search everything),
-  **"Hide duplicates (N)"** checkbox, Add discs…, Report…. Left column: category tree (leaf nodes use the folder icon too)
+  Search in. Menus: Catalog (Add Discs…, Rebuild Indexes…, Disc Report…, Pause/Resume Visual Keywords), View (Hide
+  Duplicates (N), CMYK Colours). Left column: category tree (leaf nodes use the folder icon too)
   with preview, details and export panel under it. Middle: thumbnail grid. Bottom: status line, duplicate progress bar,
   thumbnail-size slider (64–256).
 - Tree behaviour: folders merged across discs; counts follow type filter; selecting a folder scopes the search (when the
@@ -396,7 +404,7 @@ CMYK looks (View > CMYK Colours, saved; thumbnails, preview, Quick Look, copy an
   Results: 100C -> 0,145,234; 100C 100M -> 37,0,112; 100M 100Y -> 229,37,3; 100K -> 18,10,5 (SWOP's black is warm). libcdr converts Pantone through an RGB table indexed by the number, but its entries sit at
 unrelated numbers for this clipart (no shift fits: median error 66 of 255, while most measured colours have a near
 twin elsewhere in its table), and the discs carry only the Hexachrome palette (`Gallery/Programs/pantone.hex`, Lab +
-6 inks, numbered differently again). So `pantone.txt` holds colours measured from Corel's own previews by the
+6 inks, numbered differently again). So `pantone.tsv` holds colours measured from Corel's own previews by the
 `PantoneTable` tool: 148 numbers (80 from interior pixels, the rest from edge pixels of small shapes); a missing
 number takes a listed one at most 2 away (neighbours are similar: mean difference 53 against 85 for random pairs),
 else grey. What stays unmeasured is mostly hidden (about 100 fills, 80 outlines, 66 gradient stops over all files).
@@ -417,7 +425,12 @@ otherwise the pen is calligraphic and strokes in nib space (the stroked outline 
 Miter limit: 5.5 degrees (1/sin 2.75 = 20.8), from the Gallery viewer's WMF exports (the previews could not tell: 5 to
 45 degrees scored within 0.01). On the full canvas SYMBL92 and RecycleA score worse below a ratio of 15, COLOPHN3's
 face worse below 19, and COLOPHN3's mouth corner (ratio 22.5) is bevelled by the viewer, while 5 degrees (22.9) drew
-it as a long spike; FAWN and C1B barely care. So Corel's limit lies between ratios 19 and 22.4. Lines
+it as a long spike; FAWN and C1B barely care. So Corel's limit lies between ratios 19 and 22.4. Outlines wider
+than the shape they outline (the box around its points, more than two points, neither side 0) get round corners
+instead of mitred ones: on BORD10_ 74-unit outlines around 30-unit squiggles mitred every sharp turn inside tiny curve
+segments into long spikes. Corel's viewer and CorelDRAW draw those spikes too (its export and the file's preview show
+them), each differently, but no artist meant them. In the 300-file regression sample this changed the render of 2 files
+and the exports of 8. Lines
 thinner than the smallest visible width are drawn with round ends and corners, as Corel's (and Windows') one-pixel
 pens draw them: with butt ends these scored worse against the previews (changed files 12.99 -> 12.93).
 Arrowheads (checked against WMF exports from the original Corel Gallery viewer in `reference/corel-wmf`, see reference/README.md): closed
@@ -465,6 +478,33 @@ outline widths cannot be judged from these; fills and geometry can. Mean error 0
   text, 69 have curves converted from text, and COLOPHN3 is the only one where the two overlap.
 - TXTR-024 and LOGO_S, the worst against their previews among gradient files, match the viewer (2.7, 2.5): their
   preview differences are CorelDRAW's look, not the decoder.
+
+## Keywords from the pictures (2026-12-03)
+`Catalog.KeywordSource`: file name, file path, Corel keywords, text, colour, style, visual; the Search In button picks
+them (saved in Preferences).  Scores: Corel 6/4, name 3, text 3, colour/style/visual 2, folders 1.
+- Text: `CcxDecoder.decode(d, text)` collects each text object's characters with their places in CMX units and writes
+  them in reading order (lines by baseline, left to right, a space at gaps over 1.5 em), because runs are stored by
+  style, not position: a map's small capitals are one run and the lower case another ("SI" + "an gnacio").  Per text
+  object, so a shadow copy does not interleave (COLOPHN3).  1,950 files have text.
+- Colour: a 64 px render, pixels named by hue, saturation and brightness (12 names, grey also as gray); a colour
+  counts at 7% of the drawn pixels, white at 25%.
+- Style: black and white, line art (mono, under 35% ink), silhouette, colourful (5+ colours), gradient, pattern,
+  bitmap, text/lettering, simple (<= 15 shapes), detailed (>= 600), border/frame (empty centre), wide/banner, tall.
+- Text, colour and style for all 152,822 drawings take about 11 s on 14 threads (`PictureKeywords.fromDrawings`),
+  cached in pictures.ser with the duplicate signature and a fingerprint of the drawing code (`Catalog.drawingCode`:
+  CRC of the class files of gallery.codec, gallery.drawing, PictureKeywords and DiscFonts), so any change to decoding
+  or rendering redoes it at the next start, with no version number to bump.  The same pass keeps a fingerprint of each
+  drawing's 64 px render.
+- Visual: CLIP ViT-B/32 (quantized ONNX export by Xenova, MIT) through ONNX Runtime 1.32.0; the model is downloaded on
+  request into ~/.corelgallery/clip.  `gallery.vision.Clip`: own BPE tokenizer (vocab.json, merges.txt), pictures
+  drawn at 224 px on white, CLIP's mean/deviation.  Vocabulary: Corel's keywords given to 3+ files (8,530 words),
+  prompt "a clipart illustration of <word>"; per picture up to 6 words within 0.03 of the best and above 0.2, one of
+  each plural pair.  About 15 pictures a second on 14 cores (rendering on half the threads, the model on all); saved
+  every 2,000 pictures to visual.ser, so a stopped scan resumes.  visual.ser keeps the render fingerprints its
+  keywords were made from; at start, pictures whose render has changed since lose their visual keywords and the next
+  scan redoes just those.  The scan starts by itself after the text/colour/style pass (downloading the model the first
+  time); Catalog > Pause Visual Keywords stops it until resumed (pref "visualPaused", kept across restarts).  Files written before fingerprints existed are kept as they are.  Checked by eye on the first 2,700: penguins,
+  butterflies, clouds, flowers, frames and quilt patterns named correctly.
 
 ## Not done / ideas
 - Text: done (see the Text section). Clipping would be 88-90

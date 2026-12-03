@@ -25,6 +25,10 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.EnumSet;
+import java.util.Map;
+import java.util.SortedMap;
+import java.util.TreeMap;
 import java.util.List;
 
 public final class GalleryFrame extends JFrame {
@@ -46,7 +50,9 @@ public final class GalleryFrame extends JFrame {
     private final JList<ClipartItem> grid = new JList<>();
     private final JLabel status = new JLabel(" ");
     private final PreviewPanel preview = new PreviewPanel();
-    private final JTextArea info = new JTextArea();
+    /** The selected item's details, a table with a row per field (see {@link #showInfo}). */
+    private final JEditorPane info = new JEditorPane("text/html", "");
+    private final List<String[]> infoRows = new ArrayList<>();
     private final JComboBox<Exporter.Format> formatBox = new JComboBox<>(Exporter.Format.values());
     private final JTree tree = new JTree(new DefaultTreeModel(new DefaultMutableTreeNode("No discs added")));
     private final JSlider sizeSlider = new JSlider(THUMB_MIN, THUMB_MAX, THUMB_DEFAULT);
@@ -55,9 +61,18 @@ public final class GalleryFrame extends JFrame {
     /** Device pixels per logical pixel where the grid was last painted (2 on Retina screens). */
     private double screenScale = 1;
     private String category = "";
+    /** The keyword chosen in the tree's Keywords branch (a search scope like a folder), or null. */
+    private String keyword;
     private boolean updatingTree;
-    private final JCheckBox dupBox = new JCheckBox("Hide duplicates", true);
-    private final JProgressBar dupBar = new JProgressBar(0, 100);
+    private final JCheckBoxMenuItem dupBox = new JCheckBoxMenuItem("Hide Duplicates", true);
+    /** The status bar's right side: progress bars of background tasks, then the thumbnail size slider. */
+    private final JPanel east = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 2));
+    /** The kinds of keyword searches match (see the Search In button). */
+    private final EnumSet<Catalog.KeywordSource> sources = savedSources();
+    private final JButton sourcesBtn = new JButton();
+    private final JMenuItem visualItem = new JMenuItem("Pause Visual Keywords");
+    /** Set while the visual keyword scan runs; set to true to stop it. */
+    private volatile java.util.concurrent.atomic.AtomicBoolean visualCancel;
     private int hiddenDupes;
     private final JCheckBox scopeBox = new JCheckBox("Only in selected category", true);
     private int pngSize = 1024;
@@ -87,18 +102,14 @@ public final class GalleryFrame extends JFrame {
         top.add(searchField);
         top.add(clearBtn);
         top.add(filterBox);
+        top.add(sourcesBtn);
+        sourcesBtn.addActionListener(e -> showSourcesMenu());
+        updateSourcesButton();
         scopeBox.setToolTipText("Checked: search only inside the folder selected in the tree. Unchecked: search everything.");
         top.add(scopeBox);
         dupBox.setEnabled(false);
         dupBox.setToolTipText("Hide files whose preview image is identical to another file's, keeping the copy with the smoothest geometry. "
                 + "Becomes available once the previews have been compared (first run only).");
-        top.add(dupBox);
-        JButton scan = new JButton("Add discs…");
-        scan.addActionListener(e -> addSources());
-        top.add(scan);
-        JButton report = new JButton("Report…");
-        report.addActionListener(e -> showReport());
-        top.add(report);
         add(top, BorderLayout.NORTH);
 
         JMenuBar bar = new JMenuBar();
@@ -113,6 +124,11 @@ public final class GalleryFrame extends JFrame {
         JMenuItem reportItem = new JMenuItem("Disc Report…");
         reportItem.addActionListener(e -> showReport());
         catMenu.add(reportItem);
+        catMenu.addSeparator();
+        visualItem.addActionListener(e -> toggleVisualKeywords());
+        visualItem.setToolTipText("Finds what each picture shows with the CLIP model, as extra keywords (Search In: Visual); runs in the background");
+        visualItem.setEnabled(false);
+        catMenu.add(visualItem);
         bar.add(catMenu);
         JMenu viewMenu = new JMenu("View");
         JMenu cmykMenu = new JMenu("CMYK Colours");
@@ -127,6 +143,7 @@ public final class GalleryFrame extends JFrame {
             cmykGroup.add(mi);
             cmykMenu.add(mi);
         }
+        viewMenu.add(dupBox);
         viewMenu.add(cmykMenu);
         bar.add(viewMenu);
         setJMenuBar(bar);
@@ -141,8 +158,9 @@ public final class GalleryFrame extends JFrame {
         grid.addListSelectionListener(e -> { if (!e.getValueIsAdjusting()) showSelected(); });
 
         info.setEditable(false);
-        info.setLineWrap(true);
-        info.setWrapStyleWord(true);
+        info.putClientProperty(JEditorPane.HONOR_DISPLAY_PROPERTIES, true);   // the UI's font, not HTML's default
+        Font label = UIManager.getFont("Label.font");
+        info.setFont(label.deriveFont(Math.max(9f, label.getSize2D() - 2)));   // a size below the rest of the UI
         info.setBorder(new EmptyBorder(6, 6, 6, 6));
         JPanel exp = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 4));
         exp.add(formatBox);
@@ -173,10 +191,18 @@ public final class GalleryFrame extends JFrame {
         right.add(exp, BorderLayout.SOUTH);
         right.setPreferredSize(new Dimension(300, 340));
 
-        DefaultTreeCellRenderer rend = new DefaultTreeCellRenderer();
+        DefaultTreeCellRenderer rend = new DefaultTreeCellRenderer() {
+            // keywords show a tag, or an eye when some picture has the keyword as a visual keyword
+            @Override public Component getTreeCellRendererComponent(JTree t, Object value, boolean sel, boolean exp, boolean leaf, int row, boolean focus) {
+                Component c = super.getTreeCellRendererComponent(t, value, sel, exp, leaf, row, focus);
+                if (value instanceof DefaultMutableTreeNode n && n.getUserObject() instanceof KeywordNode kn)
+                    setIcon(kn.visual() > 0 ? EYE_ICON : TAG_ICON);
+                return c;
+            }
+        };
         rend.setLeafIcon(rend.getClosedIcon());   // leaf folders look like folders too
         tree.setCellRenderer(rend);
-        tree.setRootVisible(true);
+        tree.setRootVisible(false);   // two roots: Categories and Keywords
         tree.setShowsRootHandles(true);
         tree.getSelectionModel().setSelectionMode(TreeSelectionModel.SINGLE_TREE_SELECTION);
         tree.addTreeSelectionListener(this::categoryChosen);
@@ -187,6 +213,8 @@ public final class GalleryFrame extends JFrame {
                 TreePath tp = tree.getPathForLocation(e.getX(), e.getY());
                 if (tp != null && tp.getLastPathComponent() instanceof DefaultMutableTreeNode n
                         && n.getUserObject() instanceof CatNode cn) chooseCategory(cn.cat.prefix);
+                else if (tp != null && tp.getLastPathComponent() instanceof DefaultMutableTreeNode n
+                        && n.getUserObject() instanceof KeywordNode kn) chooseKeyword(kn.word);
             }
         });
         JScrollPane treeScroll = new JScrollPane(tree);
@@ -223,11 +251,6 @@ public final class GalleryFrame extends JFrame {
         sizeBox.add(new JLabel("▣"));
         JPanel bottom = new JPanel(new BorderLayout());
         bottom.add(status, BorderLayout.CENTER);
-        dupBar.setStringPainted(true);
-        dupBar.setPreferredSize(new Dimension(300, 18));
-        dupBar.setVisible(false);
-        JPanel east = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 2));
-        east.add(dupBar);
         east.add(sizeBox);
         bottom.add(east, BorderLayout.EAST);
         add(bottom, BorderLayout.SOUTH);
@@ -281,6 +304,20 @@ public final class GalleryFrame extends JFrame {
         }
     }
 
+    /** Shows {@code rows} ({label, value}) in the details pane as a two-column table. */
+    private void showInfo(List<String[]> rows) {
+        if (rows != infoRows) { infoRows.clear(); infoRows.addAll(rows); }
+        StringBuilder h = new StringBuilder("<html><body><table width=100% cellspacing=0 cellpadding=2>");
+        for (String[] r : infoRows)
+            h.append("<tr><td valign=top nowrap><b>").append(html(r[0])).append("</b></td><td valign=top>").append(html(r[1])).append("</td></tr>");
+        info.setText(h.append("</table></body></html>").toString());
+        info.setCaretPosition(0);
+    }
+
+    private static String html(String s) {
+        return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
+    }
+
     /** Runs {@code r} after every change to {@code doc}. */
     private static void onEdit(javax.swing.text.Document doc, Runnable r) {
         doc.addDocumentListener(new javax.swing.event.DocumentListener() {
@@ -308,33 +345,156 @@ public final class GalleryFrame extends JFrame {
     private void startDuplicateScan() {
         if (catalog.isEmpty()) return;
         dupBox.setEnabled(false);
-        dupBar.setIndeterminate(true);
-        dupBar.setString("Checking for duplicates…");
-        dupBar.setVisible(true);
-        java.util.concurrent.atomic.AtomicLong last = new java.util.concurrent.atomic.AtomicLong();
+        TaskBar bar = new TaskBar("Checking for duplicates…");
         new SwingWorker<Void, Void>() {
-            protected Void doInBackground() {
-                catalog.computeDuplicates((phase, done, total) -> {
-                    long now = System.currentTimeMillis();
-                    if (done != total && now - last.get() < 120) return;
-                    last.set(now);
-                    SwingUtilities.invokeLater(() -> {
-                        dupBar.setIndeterminate(false);
-                        dupBar.setMaximum(Math.max(1, total));
-                        dupBar.setValue(done);
-                        dupBar.setString(phase + "  " + String.format("%,d / %,d", done, total));
-                    });
-                });
+            protected Void doInBackground() { catalog.computeDuplicates(bar); return null; }
+            protected void done() {
+                bar.close();
+                try { get(); } catch (Exception e) { status.setText("Duplicate check failed: " + reason(e)); return; }
+                dupBox.setEnabled(true);
+                dupBox.setText("Hide Duplicates (" + String.format("%,d", catalog.duplicateCount()) + ")");
+                if (dupBox.isSelected()) { rebuildTreeForCurrentState(); runSearch(); }
+                startPictureKeywordScan();
+            }
+        }.execute();
+    }
+
+    /** Reads the text, colours and style of every drawing in the background (cached after the first run). */
+    private void startPictureKeywordScan() {
+        TaskBar bar = new TaskBar("Reading drawings for keywords…");
+        new SwingWorker<Void, Void>() {
+            protected Void doInBackground() throws Exception { catalog.computePictureKeywords(bar); return null; }
+            protected void done() {
+                bar.close();
+                try { get(); } catch (Exception e) { status.setText("Keyword scan failed: " + reason(e)); return; }
+                if (!searchField.getText().isBlank()) runSearch();
+                visualItem.setEnabled(true);
+                if (!PREFS.getBoolean("visualPaused", false)) startVisualKeywords();
+                else visualItem.setText("Resume Visual Keywords");
+            }
+        }.execute();
+    }
+
+    /** Every picture has its visual keywords: nothing to pause or resume until the next start finds more to do. */
+    private void visualDone() {
+        visualItem.setText("Visual Keywords Complete");
+        visualItem.setEnabled(false);
+    }
+
+    /** Catalog > Pause / Resume Visual Keywords: a pause lasts across restarts until resumed. */
+    private void toggleVisualKeywords() {
+        boolean pause = visualCancel != null;
+        PREFS.putBoolean("visualPaused", pause);
+        if (pause) { visualCancel.set(true); visualItem.setEnabled(false); }
+        else startVisualKeywords();
+    }
+
+    /**
+     * The visual keyword scan, in the background from startup (after the text, colour and style pass): downloads the
+     * CLIP model the first time (about 155 MB), then does every picture not done yet, a few hours for the whole
+     * library.  Resumable: a paused or interrupted scan carries on from where it was.
+     */
+    private void startVisualKeywords() {
+        if (catalog.isEmpty() || visualCancel != null) return;
+        int[] cov = catalog.visualCoverage();
+        if (cov[0] >= cov[1]) { visualDone(); return; }   // every picture done: nothing to load the model for
+        visualItem.setText("Pause Visual Keywords");
+        java.util.concurrent.atomic.AtomicBoolean cancel = new java.util.concurrent.atomic.AtomicBoolean();
+        visualCancel = cancel;
+        TaskBar bar = new TaskBar("Visual keywords…");
+        // while it runs, the tree's Keywords branch takes in the new keywords (when there is no search to disturb)
+        Timer live = new Timer(1_000, e -> { if (searchField.getText().isBlank()) refreshKeywordsBranch(); });
+        live.start();
+        new SwingWorker<Void, Void>() {
+            protected Void doInBackground() throws Exception {
+                if (!catalog.hasVisualModel())
+                    catalog.downloadVisualModel(b -> bar.update("Downloading CLIP model (MB)", (int) (b >> 20), 155));
+                catalog.computeVisualKeywords(bar, cancel::get);
                 return null;
             }
             protected void done() {
-                dupBar.setVisible(false);
-                try { get(); } catch (Exception e) { status.setText("Duplicate check failed: " + e); return; }
-                dupBox.setEnabled(true);
-                dupBox.setText("Hide duplicates (" + String.format("%,d", catalog.duplicateCount()) + ")");
-                if (dupBox.isSelected()) { rebuildTreeForCurrentState(); runSearch(); }
+                live.stop();
+                bar.close();
+                visualCancel = null;
+                if (searchField.getText().isBlank()) refreshKeywordsBranch();
+                visualItem.setText("Resume Visual Keywords");
+                visualItem.setEnabled(true);
+                int[] c = catalog.visualCoverage();
+                try {
+                    get();
+                    status.setText((cancel.get() ? "Visual keywords paused: " : "Visual keywords done: ")
+                            + String.format("%,d of %,d pictures", c[0], c[1]));
+                    if (!cancel.get()) visualDone();
+                } catch (Exception e) {
+                    status.setText("Visual keywords failed: " + reason(e));
+                }
+                if (!searchField.getText().isBlank()) runSearch();
             }
         }.execute();
+    }
+
+    /** A progress bar in the status bar for one background task, fed as a {@link Catalog.Progress} from any thread. */
+    private final class TaskBar implements Catalog.Progress {
+        private final JProgressBar bar = new JProgressBar();
+        private volatile long last;
+
+        TaskBar(String text) {
+            bar.setStringPainted(true);
+            bar.setPreferredSize(new Dimension(320, 18));
+            bar.setIndeterminate(true);
+            bar.setString(text);
+            east.add(bar, 0);
+            east.revalidate();
+        }
+
+        @Override public void update(String phase, int done, int total) {
+            long now = System.currentTimeMillis();
+            if (done != total && now - last < 120) return;   // at most ~8 updates a second
+            last = now;
+            SwingUtilities.invokeLater(() -> {
+                bar.setIndeterminate(false);
+                bar.setMaximum(Math.max(1, total));
+                bar.setValue(done);
+                bar.setString(phase + "  " + String.format("%,d / %,d", done, total));
+            });
+        }
+
+        void close() {
+            east.remove(bar);
+            east.revalidate();
+            east.repaint();
+        }
+    }
+
+    private static EnumSet<Catalog.KeywordSource> savedSources() {
+        EnumSet<Catalog.KeywordSource> s = EnumSet.noneOf(Catalog.KeywordSource.class);
+        for (String n : PREFS.get("keywordSources", "").split(","))
+            try { s.add(Catalog.KeywordSource.valueOf(n)); } catch (IllegalArgumentException ignored) { }
+        return s.isEmpty() ? EnumSet.allOf(Catalog.KeywordSource.class) : s;
+    }
+
+    /** The Search In menu: which kinds of keyword a search term may match. */
+    private void showSourcesMenu() {
+        JPopupMenu m = new JPopupMenu();
+        for (Catalog.KeywordSource src : Catalog.KeywordSource.values()) {
+            JCheckBoxMenuItem mi = new JCheckBoxMenuItem(src.label, sources.contains(src));
+            mi.addActionListener(e -> {
+                if (mi.isSelected()) sources.add(src);
+                else if (sources.size() > 1) sources.remove(src);
+                else mi.setSelected(true);   // keep at least one
+                PREFS.put("keywordSources", String.join(",", sources.stream().map(Enum::name).toList()));
+                updateSourcesButton();
+                runSearch();
+            });
+            m.add(mi);
+        }
+        m.show(sourcesBtn, 0, sourcesBtn.getHeight());
+    }
+
+    private void updateSourcesButton() {
+        int n = Catalog.KeywordSource.values().length;
+        sourcesBtn.setText(sources.size() == n ? "Search in: all ▾" : "Search in: " + sources.size() + " of " + n + " ▾");
+        sourcesBtn.setToolTipText("Search in: " + String.join(", ", sources.stream().map(s -> s.label).toList()));
     }
 
     /**
@@ -388,10 +548,65 @@ public final class GalleryFrame extends JFrame {
 
     // ------------------------------------------------------------ category tree
 
+    /** A keyword from Corel's index only: an outline tag in the text colour. */
+    private static final Icon TAG_ICON = new KeywordIcon(false);
+    /** A keyword some picture has as a visual keyword (found by CLIP): an eye, in an accent blue. */
+    private static final Icon EYE_ICON = new KeywordIcon(true);
+
+    /**
+     * The keyword icons, drawn as shapes so they are sharp at any screen scale.  In the tree's text colour, not the
+     * label's: the selection highlight covers only the text, so a selected label's white would vanish beside it.
+     */
+    private record KeywordIcon(boolean eye) implements Icon {
+        @Override public int getIconWidth() { return 16; }
+        @Override public int getIconHeight() { return 16; }
+
+        @Override public void paintIcon(Component c, Graphics g0, int x, int y) {
+            Graphics2D g = (Graphics2D) g0.create();
+            try {
+                g.translate(x, y);
+                g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                g.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE);
+                g.setStroke(new BasicStroke(1.3f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                Component tree = SwingUtilities.getAncestorOfClass(JTree.class, c);
+                Color fg = (tree != null ? tree : c).getForeground();
+                if (eye) {
+                    g.setColor(new Color(0x3D7BD9));
+                    java.awt.geom.Path2D lid = new java.awt.geom.Path2D.Double();
+                    lid.moveTo(1.5, 8);
+                    lid.quadTo(8, 1, 14.5, 8);
+                    lid.quadTo(8, 15, 1.5, 8);
+                    lid.closePath();
+                    g.draw(lid);
+                    g.fill(new java.awt.geom.Ellipse2D.Double(5.4, 5.4, 5.2, 5.2));
+                } else {
+                    g.setColor(new Color(fg.getRed(), fg.getGreen(), fg.getBlue(), 170));
+                    java.awt.geom.Path2D tag = new java.awt.geom.Path2D.Double();   // a luggage tag, point to the left
+                    tag.moveTo(1.5, 8);
+                    tag.lineTo(6, 3.5);
+                    tag.lineTo(14.5, 3.5);
+                    tag.lineTo(14.5, 12.5);
+                    tag.lineTo(6, 12.5);
+                    tag.closePath();
+                    g.draw(tag);
+                    g.draw(new java.awt.geom.Ellipse2D.Double(5.2, 6.7, 2.6, 2.6));
+                }
+            } finally {
+                g.dispose();
+            }
+        }
+    }
+
     private static final class CatNode {
         final Catalog.Category cat;
         CatNode(Catalog.Category c) { cat = c; }
         @Override public String toString() { return cat.name + "  (" + cat.count + ")"; }
+    }
+
+    /** A keyword in the tree's Keywords branch, with how many shown items have it. */
+    /** {@code visual}: how many of them have it as a visual keyword (such keywords show an eye). */
+    private record KeywordNode(String word, int count, int visual) {
+        @Override public String toString() { return word + "  (" + count + ")"; }
     }
 
     private static DefaultMutableTreeNode toNode(Catalog.Category c) {
@@ -400,10 +615,34 @@ public final class GalleryFrame extends JFrame {
         return n;
     }
 
+    /** The Keywords branch: Corel's and the visual keywords of {@code items}, in folders by first letter. */
+    private DefaultMutableTreeNode keywordsNode(List<ClipartItem> items) {
+        SortedMap<String, int[]> counts = catalog.keywordCounts(items);
+        int[] visual = catalog.visualCoverage();
+        // the keyword count barely moves while the visual scan runs (its words are Corel's), so show its progress too
+        DefaultMutableTreeNode root = new DefaultMutableTreeNode("Keywords  (" + String.format("%,d", counts.size()) + ")"
+                + (visual[0] > 0 ? String.format("  · visual %,d of %,d", visual[0], visual[1]) : ""));
+        Map<String, DefaultMutableTreeNode> letters = new TreeMap<>();
+        counts.forEach((word, n) -> {
+            char c = Character.toUpperCase(word.charAt(0));
+            String letter = c >= 'A' && c <= 'Z' ? String.valueOf(c) : "#";
+            letters.computeIfAbsent(letter, k -> new DefaultMutableTreeNode(k)).add(new DefaultMutableTreeNode(new KeywordNode(word, n[0], n[1]), false));
+        });
+        letters.values().forEach(l -> { l.setUserObject(l.getUserObject() + "  (" + String.format("%,d", l.getChildCount()) + ")"); root.add(l); });
+        return root;
+    }
+
+    /** The items the tree counts without a search: everything the type filter shows. */
+    private List<ClipartItem> shownItems() {
+        Catalog.Filter f = (Catalog.Filter) filterBox.getSelectedItem();
+        List<ClipartItem> all = catalog.search("", f, "", sources);
+        return hidingDupes() && f != Catalog.Filter.WEBART ? catalog.withoutDuplicates(all) : all;
+    }
+
     /** Rebuilds the tree for the current type filter, keeping the selected folder if it still exists. */
     private void rebuildTree() {
         Catalog.Filter f = (Catalog.Filter) filterBox.getSelectedItem();
-        rebuildTree(catalog.categories(f, hidingDupes()), false);
+        rebuildTree(catalog.categories(f, hidingDupes()), f == Catalog.Filter.WEBART ? List.of() : shownItems(), false);
     }
 
     private boolean treeFiltered;
@@ -415,14 +654,21 @@ public final class GalleryFrame extends JFrame {
         return sb;
     }
 
-    private void rebuildTree(Catalog.Category cats, boolean expandAll) {
+    /** The tree's two roots: Categories (the folders of {@code cats}) and Keywords (those of {@code items}). */
+    private void rebuildTree(Catalog.Category cats, List<ClipartItem> items, boolean expandAll) {
         treeFiltered = expandAll;
-        DefaultMutableTreeNode root = toNode(cats);
+        DefaultMutableTreeNode top = new DefaultMutableTreeNode(), root = toNode(cats);
+        top.add(root);
+        DefaultMutableTreeNode words = keywordsNode(items);
+        if (words.getChildCount() > 0) top.add(words);
         updatingTree = true;
         try {
-            tree.setModel(new DefaultTreeModel(root));
+            tree.setModel(new DefaultTreeModel(top));
             DefaultMutableTreeNode sel = root;
-            if (!category.isEmpty()) {
+            if (keyword != null) {
+                sel = findKeyword(words, keyword);
+                if (sel == null) { keyword = null; sel = root; }
+            } else if (!category.isEmpty()) {
                 // deepest surviving node on the way to the chosen folder (the folder itself may have no matches)
                 DefaultMutableTreeNode cur = root;
                 outer:
@@ -441,15 +687,97 @@ public final class GalleryFrame extends JFrame {
                 }
                 category = sel == root ? "" : ((CatNode) sel.getUserObject()).cat.prefix;
             }
-            if (expandAll && root.getChildCount() > 0 && root.getDepth() >= 0 && countNodes(root) <= 400)
-                for (int i = 0; i < tree.getRowCount(); i++) tree.expandRow(i);
+            tree.expandPath(new TreePath(root.getPath()));
+            if (expandAll && countNodes(root) <= 400) expandAll(root);
             TreePath path = new TreePath(sel.getPath());
             tree.setSelectionPath(path);
-            tree.expandPath(new TreePath(root.getPath()));
             if (sel != root) tree.scrollPathToVisible(path);
         } finally {
             updatingTree = false;
         }
+    }
+
+    /**
+     * Rebuilds just the tree's Keywords branch for the items shown, keeping which letters are open and the chosen
+     * keyword highlighted (without searching again), and leaving the Categories branch alone.
+     */
+    private void refreshKeywordsBranch() {
+        if (refreshingKeywords || filterBox.getSelectedItem() == Catalog.Filter.WEBART) return;
+        refreshingKeywords = true;
+        Catalog.Filter f = (Catalog.Filter) filterBox.getSelectedItem();
+        boolean hide = hidingDupes();
+        EnumSet<Catalog.KeywordSource> src = EnumSet.copyOf(sources);   // read on the UI thread
+        new SwingWorker<DefaultMutableTreeNode, Void>() {
+            // the counting (~100 ms) off the UI thread; only the swap happens on it
+            protected DefaultMutableTreeNode doInBackground() {
+                List<ClipartItem> all = catalog.search("", f, "", src);
+                return keywordsNode(hide ? catalog.withoutDuplicates(all) : all);
+            }
+            protected void done() {
+                refreshingKeywords = false;
+                try {
+                    if (searchField.getText().isBlank() && filterBox.getSelectedItem() == f) installKeywordsBranch(get());
+                } catch (Exception ignored) {
+                }
+            }
+        }.execute();
+    }
+
+    private boolean refreshingKeywords;
+
+    /** Swaps a freshly built Keywords branch into the tree (UI thread). */
+    private void installKeywordsBranch(DefaultMutableTreeNode words) {
+        if (!(tree.getModel() instanceof DefaultTreeModel model) || !(model.getRoot() instanceof DefaultMutableTreeNode top)
+                || top.getChildCount() == 0) return;
+        DefaultMutableTreeNode old = top.getChildCount() > 1 ? (DefaultMutableTreeNode) top.getChildAt(1) : null;
+        java.util.Set<String> open = new java.util.HashSet<>();
+        boolean branchOpen = old != null && tree.isExpanded(new TreePath(old.getPath()));
+        if (old != null)
+            for (int i = 0; i < old.getChildCount(); i++) {
+                DefaultMutableTreeNode l = (DefaultMutableTreeNode) old.getChildAt(i);
+                if (tree.isExpanded(new TreePath(l.getPath()))) open.add(letterOf(l));
+            }
+        boolean was = updatingTree;
+        updatingTree = true;
+        try {
+            if (old != null) model.removeNodeFromParent(old);
+            if (words.getChildCount() == 0) return;
+            model.insertNodeInto(words, top, 1);
+            if (branchOpen) tree.expandPath(new TreePath(words.getPath()));
+            for (int i = 0; i < words.getChildCount(); i++) {
+                DefaultMutableTreeNode l = (DefaultMutableTreeNode) words.getChildAt(i);
+                if (open.contains(letterOf(l))) tree.expandPath(new TreePath(l.getPath()));
+            }
+            if (keyword != null) {
+                DefaultMutableTreeNode n = findKeyword(words, keyword);
+                if (n != null) tree.setSelectionPath(new TreePath(n.getPath()));
+            }
+        } finally {
+            updatingTree = was;
+        }
+    }
+
+    /** A letter folder's letter (its label without the count). */
+    private static String letterOf(DefaultMutableTreeNode letter) {
+        String s = String.valueOf(letter.getUserObject());
+        int sp = s.indexOf(' ');
+        return sp < 0 ? s : s.substring(0, sp);
+    }
+
+    private void expandAll(DefaultMutableTreeNode n) {
+        tree.expandPath(new TreePath(n.getPath()));
+        for (int i = 0; i < n.getChildCount(); i++) expandAll((DefaultMutableTreeNode) n.getChildAt(i));
+    }
+
+    private static DefaultMutableTreeNode findKeyword(DefaultMutableTreeNode words, String word) {
+        for (int i = 0; i < words.getChildCount(); i++) {
+            DefaultMutableTreeNode letter = (DefaultMutableTreeNode) words.getChildAt(i);
+            for (int k = 0; k < letter.getChildCount(); k++) {
+                DefaultMutableTreeNode n = (DefaultMutableTreeNode) letter.getChildAt(k);
+                if (n.getUserObject() instanceof KeywordNode kn && kn.word().equals(word)) return n;
+            }
+        }
+        return null;
     }
 
     private static int countNodes(DefaultMutableTreeNode n) {
@@ -461,23 +789,35 @@ public final class GalleryFrame extends JFrame {
     private void categoryChosen(TreeSelectionEvent e) {
         if (updatingTree) return;
         Object o = tree.getLastSelectedPathComponent();
-        if (!(o instanceof DefaultMutableTreeNode n) || !(n.getUserObject() instanceof CatNode cn)) return;
-        chooseCategory(cn.cat.prefix);
+        if (!(o instanceof DefaultMutableTreeNode n)) return;
+        if (n.getUserObject() instanceof CatNode cn) chooseCategory(cn.cat.prefix);
+        else if (n.getUserObject() instanceof KeywordNode kn) chooseKeyword(kn.word());
     }
 
     /** The user picked a folder: it becomes the search scope (and turns the scope checkbox on). */
     private void chooseCategory(String prefix) {
-        if (prefix.equals(category) && scopeBox.isSelected()) return;
+        if (keyword == null && prefix.equals(category) && scopeBox.isSelected()) return;
+        keyword = null;
         category = prefix;
+        scopeBox.setSelected(true);
+        runSearch();
+    }
+
+    /** The user picked a keyword: only items with it are shown (with the search, if any), across all folders. */
+    private void chooseKeyword(String word) {
+        if (word.equals(keyword) && scopeBox.isSelected()) return;
+        keyword = word;
+        category = "";
         scopeBox.setSelected(true);
         runSearch();
     }
 
     /** Moves the tree highlight to the folder holding {@code it}, expanding parents. Does not change the search scope. */
     private void revealInTree(ClipartItem it) {
-        if (!(tree.getModel().getRoot() instanceof DefaultMutableTreeNode root)) return;
+        if (keyword != null) return;   // a keyword is chosen: leave that highlighted
+        if (!(tree.getModel().getRoot() instanceof DefaultMutableTreeNode top) || top.getChildCount() == 0) return;
         String folder = it.folder() == null ? "" : it.folder() + "/";
-        DefaultMutableTreeNode cur = root;
+        DefaultMutableTreeNode cur = (DefaultMutableTreeNode) top.getChildAt(0);   // Categories
         outer:
         while (cur.getChildCount() > 0) {
             for (int i = 0; i < cur.getChildCount(); i++) {
@@ -510,18 +850,23 @@ public final class GalleryFrame extends JFrame {
         boolean hide = hidingDupes() && f != Catalog.Filter.WEBART;
         if (q.isBlank()) {
             if (treeFiltered) rebuildTree();
-            List<ClipartItem> raw = catalog.search(q, f, scopeBox.isSelected() ? category : "");
+            List<ClipartItem> raw = catalog.search(q, f, scopeBox.isSelected() ? category : "", sources);
+            if (keyword != null && scopeBox.isSelected()) raw = catalog.withKeyword(raw, keyword);
             results = hide ? catalog.withoutDuplicates(raw) : raw;
             hiddenDupes = raw.size() - results.size();
         } else {
             // search everywhere first so the tree can show only the folders that contain matches
-            List<ClipartItem> rawAll = catalog.search(q, f, "");
+            List<ClipartItem> rawAll = catalog.search(q, f, "", sources);
             List<ClipartItem> all = hide ? catalog.withoutDuplicates(rawAll) : rawAll;
             Catalog.Category cats = catalog.categories(all);
             String sig = treeSig(cats, new StringBuilder()).toString();
-            if (!treeFiltered || !sig.equals(treeSig)) rebuildTree(cats, true);   // same folders: leave the tree alone (keeps clicks/expansion)
+            if (!treeFiltered || !sig.equals(treeSig)) rebuildTree(cats, all, true);   // same folders: leave the tree alone (keeps clicks/expansion)
             treeSig = sig;
-            if (!scopeBox.isSelected() || category.isEmpty()) { results = all; hiddenDupes = rawAll.size() - all.size(); }
+            if (keyword != null && scopeBox.isSelected()) {
+                List<ClipartItem> rawSub = catalog.withKeyword(rawAll, keyword);
+                results = hide ? catalog.withoutDuplicates(rawSub) : rawSub;
+                hiddenDupes = rawSub.size() - results.size();
+            } else if (!scopeBox.isSelected() || category.isEmpty()) { results = all; hiddenDupes = rawAll.size() - all.size(); }
             else {
                 String cat = category;
                 List<ClipartItem> sub = new ArrayList<>(), rawSub = new ArrayList<>();
@@ -566,25 +911,33 @@ public final class GalleryFrame extends JFrame {
     private void showSelected() {
         ClipartItem it = grid.getSelectedValue();
         exportBtn.setEnabled(it != null);
-        if (it == null) { preview.set(null, null); info.setText(""); return; }
+        if (it == null) { preview.set(null, null); showInfo(List.of()); return; }
         revealInTree(it);
         int serial = ++loadSerial;
         Exporter.Format cur = (Exporter.Format) formatBox.getSelectedItem();
         if (!it.isVector() && cur.vector)
             formatBox.setSelectedItem(Exporter.Format.PNG);   // bitmaps can't be exported as vectors
-        StringBuilder sb = new StringBuilder(catalog.displayName(it)).append("  (").append(it.fileName()).append(")\n").append(it.sourceName()).append(" : ").append(it.path())
-                .append("\n").append(it.size()).append(" bytes");
+        List<String[]> rows = new ArrayList<>();
+        rows.add(new String[]{"File", it.fileName()});
+        rows.add(new String[]{"Disc", it.sourceName().replaceAll("(?i)\\.iso$", "")});
+        if (it.folder() != null && !it.folder().isEmpty()) rows.add(new String[]{"Folder", it.folder().replace("/", " › ")});
+        rows.add(new String[]{"Size", String.format("%,d bytes", it.size())});
         List<ClipartItem> twins = catalog.duplicatesOf(it);
         if (!twins.isEmpty()) {
-            sb.append("\nIdentical preview, hidden").append(hidingDupes() ? "" : " when the filter is on").append(": ");
+            StringBuilder t = new StringBuilder();
             for (int i = 0; i < Math.min(4, twins.size()); i++)
-                sb.append(i > 0 ? ", " : "").append(twins.get(i).sourceName().replaceAll("(?i)\\.iso$", "")).append(":").append(twins.get(i).path());
-            if (twins.size() > 4) sb.append(" … +").append(twins.size() - 4);
+                t.append(i > 0 ? "; " : "").append(twins.get(i).sourceName().replaceAll("(?i)\\.iso$", "")).append(" › ").append(twins.get(i).path().replace("/", " › "));
+            if (twins.size() > 4) t.append(" … +").append(twins.size() - 4);
+            rows.add(new String[]{hidingDupes() ? "Copies (hidden)" : "Copies", t.toString()});
         }
+        // Corel's keywords and CLIP's are both keywords, from different places: rows of their own, then the rest
+        Map<Catalog.KeywordSource, List<String>> pw = catalog.pictureKeywordsOf(it);
         List<String> kw = catalog.keywordsOf(it);
-        if (!kw.isEmpty()) sb.append("\nKeywords: ").append(String.join(", ", kw));
-        info.setText(sb.toString());
-        info.setCaretPosition(0);
+        if (!kw.isEmpty()) rows.add(new String[]{"Corel keywords", String.join(", ", kw)});
+        List<String> visual = pw.remove(Catalog.KeywordSource.VISUAL);
+        if (visual != null) rows.add(new String[]{"Visual keywords", String.join(", ", visual)});
+        pw.forEach((src, words) -> rows.add(new String[]{src.label, String.join(", ", words)}));
+        showInfo(rows);
         preview.set(null, "Loading…");
         new SwingWorker<Drawing, Void>() {
             protected Drawing doInBackground() throws Exception { return DrawingLoader.load(catalog, it); }
@@ -595,7 +948,8 @@ public final class GalleryFrame extends JFrame {
                     preview.set(d, null);
                     if (d instanceof AnimatedImage a && a.frameCount() > 1) {
                         formatBox.setSelectedItem(Exporter.Format.ORIGINAL);   // keeps the animation
-                        info.append("\nAnimated GIF, " + a.frameCount() + " frames");
+                        infoRows.add(new String[]{"Animation", a.frameCount() + " frames"});
+                        showInfo(infoRows);
                     }
                 }
                 catch (Exception e) {

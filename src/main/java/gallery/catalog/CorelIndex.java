@@ -163,11 +163,32 @@ public final class CorelIndex implements Serializable {
         return out;
     }
 
-    /** Every keyword that matches the given LST file (for display). */
-    public List<String> keywordsOf(int file) {
+    /** The keywords given to at least {@code minFiles} files, in alphabetical order. */
+    public List<String> commonWords(int minFiles) {
         List<String> out = new ArrayList<>();
-        for (int i = 0; i < words.length; i++)
-            if (Arrays.binarySearch(postings[i], file) >= 0) out.add(words[i]);
+        for (int i = 0; i < words.length; i++) if (postings[i].length >= minFiles) out.add(words[i]);
+        return out;
+    }
+
+    /** Per LST file, its keywords' numbers in {@link #words} order (made on first use: the index stores the reverse). */
+    private transient int[][] wordsByFile;
+
+    private synchronized int[][] wordsByFile() {
+        if (wordsByFile != null) return wordsByFile;
+        int[] n = new int[path.length];
+        for (int[] p : postings) for (int f : p) if (f < n.length) n[f]++;
+        int[][] out = new int[path.length][];
+        for (int f = 0; f < out.length; f++) out[f] = new int[n[f]];
+        Arrays.fill(n, 0);
+        for (int w = 0; w < postings.length; w++) for (int f : postings[w]) if (f < out.length) out[f][n[f]++] = w;
+        return wordsByFile = out;
+    }
+
+    /** Every keyword of the given LST file, in alphabetical order. */
+    public List<String> keywordsOf(int file) {
+        if (file < 0 || file >= path.length) return List.of();
+        List<String> out = new ArrayList<>();
+        for (int w : wordsByFile()[file]) out.add(words[w]);
         return out;
     }
 

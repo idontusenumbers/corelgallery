@@ -168,27 +168,10 @@ final class X86Vm {
     int runDllMain() { return call(BASE + entryPoint, 50_000_000L, BASE, 1, 0); }
 
     // ------------------------------------------------------------------ KERNEL32 emulation
+    /** How many arguments each stubbed function pops (kernel32-args.tsv). */
     private static final Map<String, Integer> NARGS = new HashMap<>();
     static {
-        String s = "HeapCreate:3 HeapDestroy:1 HeapAlloc:3 HeapFree:3 HeapReAlloc:4 HeapSize:3 GlobalAlloc:2 GlobalFree:1 "
-                + "GlobalSize:1 GlobalLock:1 GlobalUnlock:1 VirtualAlloc:4 VirtualFree:3 TlsAlloc:0 TlsFree:1 TlsSetValue:2 "
-                + "TlsGetValue:1 GetLastError:0 SetLastError:1 GetVersion:0 GetCommandLineA:0 GetModuleHandleA:1 "
-                + "GetProcAddress:2 GetCurrentThreadId:0 GetCurrentProcess:0 ExitProcess:1 TerminateProcess:2 GetStdHandle:1 "
-                + "GetFileType:1 SetHandleCount:1 GetStartupInfoA:1 GetModuleFileNameA:3 GetCPInfo:2 GetACP:0 GetOEMCP:0 "
-                + "FreeEnvironmentStringsA:1 FreeEnvironmentStringsW:1 GetEnvironmentStrings:0 GetEnvironmentStringsW:0 "
-                + "MultiByteToWideChar:6 WideCharToMultiByte:8 WriteFile:5 InitializeCriticalSection:1 DeleteCriticalSection:1 "
-                + "EnterCriticalSection:1 LeaveCriticalSection:1 GetSystemTime:1 GetLocalTime:1 GetTimeZoneInformation:1 "
-                + "UnhandledExceptionFilter:1 SetUnhandledExceptionFilter:1 GetStringTypeA:5 GetStringTypeW:4 LCMapStringA:6 "
-                + "LCMapStringW:6 RtlUnwind:4 GetTickCount:0 QueryPerformanceCounter:1 IsBadReadPtr:2 IsBadWritePtr:2 "
-                + "FlushFileBuffers:1 SetFilePointer:4 CloseHandle:1 GetFileAttributesA:1 LoadLibraryA:1 FreeLibrary:1 "
-                + "GetLocaleInfoA:4 SetStdHandle:2 lstrlenA:1 OutputDebugStringA:1 ReadFile:5 CreateFileA:7 "
-                + "GetCurrentProcessId:0 SetEndOfFile:1 SetEnvironmentVariableA:2 GetEnvironmentVariableA:3 GetVersionExA:1 "
-                + "IsDBCSLeadByte:1 InterlockedIncrement:1 InterlockedDecrement:1 Sleep:1 RaiseException:4 VirtualQuery:3 "
-                + "VirtualProtect:4 DisableThreadLibraryCalls:1";
-        for (String t : s.split(" ")) {
-            int c = t.indexOf(':');
-            NARGS.put(t.substring(0, c), Integer.parseInt(t.substring(c + 1)));
-        }
+        for (String[] col : gallery.Tsv.rows(X86Vm.class, "kernel32-args.tsv")) NARGS.put(col[0], Integer.parseInt(col[1]));
     }
 
     private void stub() {

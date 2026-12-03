@@ -1,0 +1,28 @@
+# Words the keyword tree's plural rules get wrong (see Catalog.keywordKey): word<TAB>singular.
+# No singular: the word is kept as it is ("news" is not the plural of "new").
+news
+series
+species
+glasses
+scissors
+pants
+clothes
+arms
+children	child
+men	man
+women	woman
+feet	foot
+teeth	tooth
+mice	mouse
+geese	goose
+leaves	leaf
+wolves	wolf
+knives	knife
+wives	wife
+lives	life
+shelves	shelf
+halves	half
+calves	calf
+loaves	loaf
+thieves	thief
+oxen	ox
