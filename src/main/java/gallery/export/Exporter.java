@@ -172,6 +172,16 @@ public final class Exporter {
                         .append(")\" href=\"").append(data).append("\" xlink:href=\"").append(data).append("\"/>\n");
                 continue;
             }
+            if (it.clip() != null) {
+                // a PowerClip: the contents in a group clipped to the container
+                String id = "c" + (++gid[0]);
+                defs.append("<clipPath id=\"").append(id).append("\"><path d=\"").append(svgPath(it.clip().path()))
+                        .append("\" clip-rule=\"evenodd\"/></clipPath>\n");
+                body.append("<g clip-path=\"url(#").append(id).append(")\">\n");
+                svgItems(it.clip().contents().items(), defs, body, gid);
+                body.append("</g>\n");
+                continue;
+            }
             VectorDrawing.Fill f = it.fill();
             String fillAttr = "none", conical = null;
             if (f.kind() == VectorDrawing.Fill.Kind.SOLID) {
@@ -434,36 +444,7 @@ public final class Exporter {
         content.append("1 j 1 J\n");
         List<VectorDrawing.Picture> pictures = new ArrayList<>();
         List<Object[]> patterns = new ArrayList<>();   // {Tile, anchor}
-        for (VectorDrawing.Item it : v.items()) {
-            if (it.picture() != null) {
-                pictures.add(it.picture());
-                content.append("q\n").append(matrix(unitToModel(it.picture()))).append(" cm\n/Im").append(pictures.size()).append(" Do\nQ\n");
-                continue;
-            }
-            String path = pdfPath(it.path(), false);
-            VectorDrawing.Fill f = it.fill();
-            VectorDrawing.Pen pen = it.pen();
-            String strokeOps = pen == null ? "" : rgb01(pen.rgb()) + " RG " + num(Math.max(pen.width(), 0.01)) + " w\n" + path + "S\n";
-            boolean behind = pen != null && pen.behind();
-            if (behind) content.append(strokeOps);
-            if (f.kind() != VectorDrawing.Fill.Kind.NONE) {
-                if (f.kind() == VectorDrawing.Fill.Kind.PATTERN) {
-                    patterns.add(new Object[]{f.tile(), f.tile().anchor(it.path().getBounds2D())});
-                    content.append("/Pattern cs /P").append(patterns.size()).append(" scn\n").append(path).append("f*\n");
-                } else if (isGradient(f) && f.kind() == VectorDrawing.Fill.Kind.CONICAL) {
-                    content.append("q\n").append(path).append("W* n\n");
-                    for (Wedge w : conicalWedges(f, it.path().getBounds2D()))
-                        content.append(rgb01(w.rgb())).append(" rg\n").append(pdfPath(w.path(), false)).append("f\n");
-                    content.append("Q\n");
-                } else if (isGradient(f)) {
-                    shadings.add(shadingDict(f, it.path().getBounds2D(), false));
-                    content.append("q\n").append(path).append("W* n\n/Sh").append(shadings.size()).append(" sh\nQ\n");
-                } else {
-                    content.append(rgb01(flatColour(f))).append(" rg\n").append(path).append("f*\n");
-                }
-            }
-            if (!behind) content.append(strokeOps);
-        }
+        pdfItems(v.items(), content, shadings, pictures, patterns);
         content.append("Q\n");
 
         ByteArrayOutputStream z = new ByteArrayOutputStream();
@@ -550,6 +531,47 @@ public final class Exporter {
         return out.toByteArray();
     }
 
+    /** Content stream operators for {@code items}; shadings, pictures and patterns they use are collected for the resources. */
+    private static void pdfItems(List<VectorDrawing.Item> items, StringBuilder content, List<String> shadings,
+                                 List<VectorDrawing.Picture> pictures, List<Object[]> patterns) {
+        for (VectorDrawing.Item it : items) {
+            if (it.clip() != null) {   // a PowerClip: clip to the container, draw the contents
+                content.append("q\n").append(pdfPath(it.clip().path(), false)).append("W* n\n");
+                pdfItems(it.clip().contents().items(), content, shadings, pictures, patterns);
+                content.append("Q\n");
+                continue;
+            }
+            if (it.picture() != null) {
+                pictures.add(it.picture());
+                content.append("q\n").append(matrix(unitToModel(it.picture()))).append(" cm\n/Im").append(pictures.size()).append(" Do\nQ\n");
+                continue;
+            }
+            String path = pdfPath(it.path(), false);
+            VectorDrawing.Fill f = it.fill();
+            VectorDrawing.Pen pen = it.pen();
+            String strokeOps = pen == null ? "" : rgb01(pen.rgb()) + " RG " + num(Math.max(pen.width(), 0.01)) + " w\n" + path + "S\n";
+            boolean behind = pen != null && pen.behind();
+            if (behind) content.append(strokeOps);
+            if (f.kind() != VectorDrawing.Fill.Kind.NONE) {
+                if (f.kind() == VectorDrawing.Fill.Kind.PATTERN) {
+                    patterns.add(new Object[]{f.tile(), f.tile().anchor(it.path().getBounds2D())});
+                    content.append("/Pattern cs /P").append(patterns.size()).append(" scn\n").append(path).append("f*\n");
+                } else if (isGradient(f) && f.kind() == VectorDrawing.Fill.Kind.CONICAL) {
+                    content.append("q\n").append(path).append("W* n\n");
+                    for (Wedge w : conicalWedges(f, it.path().getBounds2D()))
+                        content.append(rgb01(w.rgb())).append(" rg\n").append(pdfPath(w.path(), false)).append("f\n");
+                    content.append("Q\n");
+                } else if (isGradient(f)) {
+                    shadings.add(shadingDict(f, it.path().getBounds2D(), false));
+                    content.append("q\n").append(path).append("W* n\n/Sh").append(shadings.size()).append(" sh\nQ\n");
+                } else {
+                    content.append(rgb01(flatColour(f))).append(" rg\n").append(path).append("f*\n");
+                }
+            }
+            if (!behind) content.append(strokeOps);
+        }
+    }
+
     /**
      * Adds an image as RGB samples (and an alpha soft mask when any pixel is not opaque), Flate compressed, lossless.
      * Objects are numbered from {@code next}; returns {image object number, next free number}.
@@ -596,6 +618,42 @@ public final class Exporter {
     }
 
     // ------------------------------------------------------------------ EPS (PostScript Level 3 shading)
+
+    /** PostScript for {@code items}; data ids for tiles and images from dataId[0]. */
+    private static void epsItems(List<VectorDrawing.Item> items, StringBuilder sb, int[] dataId) {
+        for (VectorDrawing.Item it : items) {
+            if (it.picture() != null) { epsPicture(sb, it.picture()); continue; }
+            if (it.clip() != null) {   // a PowerClip: clip to the container, draw the contents
+                sb.append("gsave newpath\n").append(pdfPath(it.clip().path(), true)).append("eoclip newpath\n");
+                epsItems(it.clip().contents().items(), sb, dataId);
+                sb.append("grestore\n");
+                continue;
+            }
+            String path = pdfPath(it.path(), true);
+            VectorDrawing.Fill f = it.fill();
+            VectorDrawing.Pen pen = it.pen();
+            String strokeOps = pen == null ? "" : rgb01(pen.rgb()) + " setrgbcolor " + num(Math.max(pen.width(), 0.01))
+                    + " setlinewidth\nnewpath\n" + path + "stroke\n";
+            boolean behind = pen != null && pen.behind();
+            if (behind) sb.append(strokeOps);
+            if (f.kind() != VectorDrawing.Fill.Kind.NONE) {
+                if (f.kind() == VectorDrawing.Fill.Kind.PATTERN) {
+                    epsPattern(sb, path, f.tile(), it.path().getBounds2D(), dataId);
+                } else if (isGradient(f) && f.kind() == VectorDrawing.Fill.Kind.CONICAL) {
+                    sb.append("gsave newpath\n").append(path).append("eoclip newpath\n");
+                    for (Wedge w : conicalWedges(f, it.path().getBounds2D()))
+                        sb.append(rgb01(w.rgb())).append(" setrgbcolor\nnewpath\n").append(pdfPath(w.path(), true)).append("fill\n");
+                    sb.append("grestore\n");
+                } else if (isGradient(f)) {
+                    sb.append("gsave newpath\n").append(path).append("eoclip newpath\n")
+                            .append(shadingDict(f, it.path().getBounds2D(), true)).append(" shfill\ngrestore\n");
+                } else {
+                    sb.append(rgb01(flatColour(f))).append(" setrgbcolor\nnewpath\n").append(path).append("eofill\n");
+                }
+            }
+            if (!behind) sb.append(strokeOps);
+        }
+    }
 
     /**
      * A pattern fill in PostScript: the tile defined once as a procedure (its image data as an array of strings, since
@@ -706,33 +764,7 @@ public final class Exporter {
                 .append("%%LanguageLevel: 3\n%%Creator: Corel Gallery\n%%EndComments\n");
         sb.append("gsave\n[").append(exact(s)).append(" 0 0 ").append(exact(-s)).append(' ').append(exact(-b.getX() * s)).append(' ')
                 .append(exact((b.getY() + b.getHeight()) * s)).append("] concat\n1 setlinejoin 1 setlinecap\n");
-        int[] dataId = {0};
-        for (VectorDrawing.Item it : v.items()) {
-            if (it.picture() != null) { epsPicture(sb, it.picture()); continue; }
-            String path = pdfPath(it.path(), true);
-            VectorDrawing.Fill f = it.fill();
-            VectorDrawing.Pen pen = it.pen();
-            String strokeOps = pen == null ? "" : rgb01(pen.rgb()) + " setrgbcolor " + num(Math.max(pen.width(), 0.01))
-                    + " setlinewidth\nnewpath\n" + path + "stroke\n";
-            boolean behind = pen != null && pen.behind();
-            if (behind) sb.append(strokeOps);
-            if (f.kind() != VectorDrawing.Fill.Kind.NONE) {
-                if (f.kind() == VectorDrawing.Fill.Kind.PATTERN) {
-                    epsPattern(sb, path, f.tile(), it.path().getBounds2D(), dataId);
-                } else if (isGradient(f) && f.kind() == VectorDrawing.Fill.Kind.CONICAL) {
-                    sb.append("gsave newpath\n").append(path).append("eoclip newpath\n");
-                    for (Wedge w : conicalWedges(f, it.path().getBounds2D()))
-                        sb.append(rgb01(w.rgb())).append(" setrgbcolor\nnewpath\n").append(pdfPath(w.path(), true)).append("fill\n");
-                    sb.append("grestore\n");
-                } else if (isGradient(f)) {
-                    sb.append("gsave newpath\n").append(path).append("eoclip newpath\n")
-                            .append(shadingDict(f, it.path().getBounds2D(), true)).append(" shfill\ngrestore\n");
-                } else {
-                    sb.append(rgb01(flatColour(f))).append(" setrgbcolor\nnewpath\n").append(path).append("eofill\n");
-                }
-            }
-            if (!behind) sb.append(strokeOps);
-        }
+        epsItems(v.items(), sb, new int[1]);
         sb.append("grestore\nshowpage\n%%EOF\n");
         return sb.toString();
     }

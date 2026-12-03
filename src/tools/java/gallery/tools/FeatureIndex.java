@@ -25,7 +25,7 @@ public final class FeatureIndex {
     static final class Facts {
         final Set<Integer> codes = new HashSet<>(), fillTypes = new HashSet<>();
         final List<RawCmx.Fountain> fountains = new ArrayList<>();
-        boolean outline, otherAttributes, proc, jumpOverList, jumpOverProc, behind, undecodable;
+        boolean outline, otherAttributes, container, lens, proc, jumpOverList, jumpOverProc, behind, undecodable;
         final Set<String> images = new HashSet<>();   // "1-bit", "24-bit", "8-bit palette", "in proc"
     }
 
@@ -57,7 +57,8 @@ public final class FeatureIndex {
             new Feature("Text (codes -20/-21, -65, -70..-73, -85, -98..-102)", "Not done: skipped", f -> f.codes.contains(-102) || f.codes.contains(-65)),
             new Feature("Embedded object (codes -22/-23)", "Not done: skipped", f -> f.codes.contains(-22)),
             new Feature("BeginProcedure / EndSection (codes -17/-18)", "Ignored", f -> f.codes.contains(-17)),
-            new Feature("PowerClip container (and lens / canvas attributes)", "Not done: container skipped, contents drawn unclipped", f -> f.otherAttributes),
+            new Feature("PowerClip container", "Done (contents clipped)", f -> f.container),
+            new Feature("Lens (transparency etc.)", "Not done: shape skipped", f -> f.lens),
             new Feature("Ellipse / Rectangle records (codes -66/-68)", "Not done", f -> f.codes.contains(-66) || f.codes.contains(-68)),
             new Feature("Clipping regions (codes -88..-90)", "Not done", f -> f.codes.contains(-88) || f.codes.contains(-89)),
             new Feature("Undecodable (embedded preview shown instead)", "Fallback", f -> f.undecodable));
@@ -157,6 +158,8 @@ public final class FeatureIndex {
             if (code == -67 && q < end) {
                 int mask = pg[q] & 0xff;
                 if ((mask & 0xFC) != 0) f.otherAttributes = true;
+                if ((mask & 0x10) != 0) f.container = true;
+                if ((mask & 0x04) != 0) f.lens = true;
                 if ((mask & 2) != 0) f.outline = true;
                 if ((mask & 1) != 0 && q + 3 <= end) f.fillTypes.add(RawCmx.u16(pg, q + 1));
             }

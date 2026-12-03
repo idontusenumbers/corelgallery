@@ -108,6 +108,8 @@ public final class CcxDecoder {
         void end();
         /** An embedded bitmap, in drawing order with the shapes. */
         void image(VectorDrawing.Picture picture);
+        /** A PowerClip's contents, clipped to its container's outline. */
+        void clip(VectorDrawing.Clip clip);
         /** Union of the shapes' bounds (y down), or null if there are none. */
         Rectangle2D contentBounds();
     }
@@ -130,6 +132,7 @@ public final class CcxDecoder {
         @Override public void closePath() { path.closePath(); }
         @Override public void end() { items.add(new VectorDrawing.Item(path, fill, pen)); }
         @Override public void image(VectorDrawing.Picture picture) { items.add(VectorDrawing.Item.of(picture)); }
+        @Override public void clip(VectorDrawing.Clip clip) { items.add(VectorDrawing.Item.of(clip)); }
         @Override public Rectangle2D contentBounds() {
             Rectangle2D u = null;
             for (VectorDrawing.Item it : items) {
@@ -333,7 +336,7 @@ public final class CcxDecoder {
         long[] bitmaps = {}, procs = {}, files = {};
         /** Tiles' places in the page block: the procs (and bitmaps inside procs) that pattern fills use, not drawn in place. */
         final List<Integer> claimed = new ArrayList<>();
-        /** Above 0 while a vector tile's own art is read: bitmaps in it are part of the tile. */
+        /** Above 0 while a vector tile's or PowerClip's own art is read: bitmaps in it are part of that art. */
         int tileArt;
 
         Ctx(byte[] page, int psz, int plen, long base, int[] cols, VectorDrawing.Pen[] pens) {
@@ -377,6 +380,23 @@ public final class CcxDecoder {
         boolean claims(int from, int to) {
             for (int t : claimed) if (t >= from && t < to) return true;
             return false;
+        }
+
+        /**
+         * A PowerClip container's contents: procedure {@code id} ('ixpc'), read like the drawing (bitmaps included) and
+         * claimed so it is not also drawn in place.  Null when it cannot be found or holds nothing.
+         */
+        VectorDrawing container(int id, int depth) {
+            int p = at(procs, id);
+            if (p < 0 || depth > 6 || page[p] != 'p' || page[p + 1] != 'r' || page[p + 2] != 'o' || page[p + 3] != 'c') return null;
+            claimed.add(p);
+            PathSink inner = new PathSink();
+            tileArt++;
+            try { records(this, p + 8, (int) Math.min(plen, p + 8 + u32(page, p + 4)), inner, new Rectangle2D[2], depth + 1); }
+            catch (RuntimeException e) { return null; }
+            finally { tileArt--; }
+            Rectangle2D u = inner.contentBounds();
+            return u == null ? null : new VectorDrawing(u, inner.items);
         }
 
         /**
@@ -610,7 +630,7 @@ public final class CcxDecoder {
         VectorDrawing.Pen[] outlinePens = c.pens;
         if (q >= end) return;
         int mask = d[q++] & 0xff;
-        if ((mask & 0xFC) != 0) return;             // lens / canvas / container: not seen in the library
+        if ((mask & 0xEC) != 0) return;             // lens / canvas: not drawn yet (container 0x10 is below)
         VectorDrawing.Fill fill = VectorDrawing.Fill.NONE;
         VectorDrawing.Pen pen = null;
         if ((mask & 1) != 0) {
@@ -699,12 +719,35 @@ public final class CcxDecoder {
             q += 2;
             if (oi >= 1 && oi <= outlinePens.length) pen = outlinePens[oi - 1];
         }
-        if (fill.kind() == VectorDrawing.Fill.Kind.NONE && pen == null) return;   // invisible (page frames etc.)
+        VectorDrawing contents = null;
+        if ((mask & 0x10) != 0) {
+            // PowerClip container: u16 procedure ('ixpc'), u8 (always 1); the procedure is the 'proc' after this record
+            if (q + 3 > end) return;
+            contents = c.container(u16(d, q), depth);
+            q += 3;
+        }
+        if (fill.kind() == VectorDrawing.Fill.Kind.NONE && pen == null && contents == null) return;   // invisible (page frames etc.)
         if (q + 2 > end) return;
         int n = u16(d, q);
         q += 2;
         if (n == 0 || q + 5 * n > end) return;
         int px = q, tp = q + 4 * n;
+        if (contents == null) {
+            emitPath(d, px, tp, n, fill, pen, sink);
+            return;
+        }
+        // a container: its fill, then its contents clipped to it, then its outline (behind: outline first)
+        boolean behind = pen != null && pen.behind();
+        if (behind) emitPath(d, px, tp, n, VectorDrawing.Fill.NONE, pen, sink);
+        if (fill.kind() != VectorDrawing.Fill.Kind.NONE) emitPath(d, px, tp, n, fill, null, sink);
+        PathSink outline = new PathSink();
+        emitPath(d, px, tp, n, VectorDrawing.Fill.NONE, null, outline);
+        sink.clip(new VectorDrawing.Clip(outline.items.get(0).path(), contents));
+        if (pen != null && !behind) emitPath(d, px, tp, n, VectorDrawing.Fill.NONE, pen, sink);
+    }
+
+    /** Sends a PolyCurve's points (n points at {@code px}, node types at {@code tp}) to the sink as one shape. */
+    private static void emitPath(byte[] d, int px, int tp, int n, VectorDrawing.Fill fill, VectorDrawing.Pen pen, Sink sink) {
         sink.begin(fill, pen, n);
         boolean open = false;
         for (int i = 0; i < n; ) {

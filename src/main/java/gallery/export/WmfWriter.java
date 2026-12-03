@@ -62,8 +62,27 @@ final class WmfWriter {
         rec(0x0102, 1);            // SETBKMODE TRANSPARENT
         rec(0x0106, 1);            // SETPOLYFILLMODE ALTERNATE (even-odd)
 
-        for (VectorDrawing.Item it : v.items()) {
+        items(v.items(), t, s);
+        rec(0x0000);               // EOF
+        return finish(w, h, size);
+    }
+
+    /**
+     * The area PowerClip contents are clipped to (in WMF units), or null.  WMF has no clip paths, so each shape drawn
+     * inside one is intersected with it, outlines as the area they cover; pictures are not clipped.
+     */
+    private Area clip;
+
+    private void items(List<VectorDrawing.Item> items, AffineTransform t, double s) throws IOException {
+        for (VectorDrawing.Item it : items) {
             if (it.picture() != null) { picture(it.picture(), t); continue; }
+            if (it.clip() != null) {
+                Area saved = clip, a = new Area(t.createTransformedShape(it.clip().path()));
+                if (saved != null) a.intersect(saved);
+                clip = a;
+                try { items(it.clip().contents().items(), t, s); } finally { clip = saved; }
+                continue;
+            }
             Path2D path = (Path2D) t.createTransformedShape(it.path());
             VectorDrawing.Fill f = it.fill();
             VectorDrawing.Pen pen = it.pen();
@@ -79,7 +98,9 @@ final class WmfWriter {
             }
             if (!behind) stroke(path, pen, s);
         }
-        rec(0x0000);               // EOF
+    }
+
+    private byte[] finish(int w, int h, int size) throws IOException {
 
         // headers
         ByteArrayOutputStream out = new ByteArrayOutputStream(body.size() + 40);
@@ -101,6 +122,12 @@ final class WmfWriter {
     // ------------------------------------------------------------ drawing
 
     private void fill(Shape shape, int rgb) throws IOException {
+        if (clip != null) {   // inside a PowerClip
+            Area a = new Area(shape);
+            a.intersect(clip);
+            if (a.isEmpty()) return;
+            shape = a;
+        }
         List<int[]> polys = polygons(shape, true);
         if (polys.isEmpty()) return;
         usePen(PS_NULL, 0, 0);
@@ -117,6 +144,11 @@ final class WmfWriter {
 
     private void stroke(Shape shape, VectorDrawing.Pen pen, double s) throws IOException {
         if (pen == null) return;
+        if (clip != null) {   // inside a PowerClip: the area the outline covers, clipped, as a fill
+            fill(new java.awt.BasicStroke((float) Math.max(1, pen.width() * s), java.awt.BasicStroke.CAP_ROUND,
+                    java.awt.BasicStroke.JOIN_ROUND).createStrokedShape(shape), pen.rgb());
+            return;
+        }
         usePen(PS_SOLID, (int) Math.max(1, Math.min(32767, Math.round(pen.width() * s))), pen.rgb());
         for (int[] p : polygons(shape, false)) {
             // POLYLINE holds at most 65535 points: split long lines, sharing a point so they join up
@@ -134,8 +166,9 @@ final class WmfWriter {
     /** The gradient as bands, each the shape intersected with everything from the band's start onwards. */
     private void gradient(Path2D shape, VectorDrawing.Fill f, List<VectorDrawing.Stop> st, Rectangle2D modelBounds,
                           AffineTransform t) throws IOException {
-        Area clip = new Area(shape);
-        if (clip.isEmpty()) return;
+        Area area = new Area(shape);
+        if (clip != null) area.intersect(clip);
+        if (area.isEmpty()) return;
         if (f.kind() == VectorDrawing.Fill.Kind.CONICAL) {   // wedges, each over the ones before
             double[] c = VectorDrawing.centre(f, modelBounds);
             double reach = 1 + Math.max(1, Math.hypot(Math.max(c[0] - modelBounds.getMinX(), modelBounds.getMaxX() - c[0]),
@@ -144,12 +177,12 @@ final class WmfWriter {
                 Path2D w = VectorDrawing.conicalWedge(f, modelBounds, Math.max(0, band.pos()), reach);
                 if (w == null) continue;
                 Area region = new Area(t.createTransformedShape(w));
-                region.intersect(clip);
+                region.intersect(area);
                 if (!region.isEmpty()) fill(region, band.rgb());
             }
             return;
         }
-        Rectangle2D cb = clip.getBounds2D();
+        Rectangle2D cb = area.getBounds2D();
         boolean radial = f.kind() == VectorDrawing.Fill.Kind.RADIAL;
         double[] g;   // linear: x0 y0 x1 y1 (pos 0 -> 1); radial: cx cy r (pos 0 = outer edge, 1 = centre)
         if (radial) {
@@ -162,7 +195,7 @@ final class WmfWriter {
             g = new double[]{p0.getX(), p0.getY(), p1.getX(), p1.getY()};
         }
         double span = radial ? g[2] : Math.hypot(g[2] - g[0], g[3] - g[1]);   // units per unit of pos
-        if (span < 1e-6) { fill(clip, st.get(0).rgb()); return; }
+        if (span < 1e-6) { fill(area, st.get(0).rgb()); return; }
 
         // bands in pos order: (lo, hi, colour); ±infinity = beyond the first / last stop
         List<double[]> bands = new ArrayList<>();
@@ -190,7 +223,7 @@ final class WmfWriter {
             double lo = bd[0], hi = Double.POSITIVE_INFINITY;   // to the far end: later bands paint over the rest
             Area region = new Area(radial ? ring(g, lo, hi, reach) : strip(g, lo, hi, reach));
             if (!region.getBounds2D().intersects(cb)) continue;
-            region.intersect(clip);
+            region.intersect(area);
             if (!region.isEmpty()) fill(region, (int) bd[2]);
         }
     }

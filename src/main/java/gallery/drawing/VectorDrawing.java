@@ -105,14 +105,32 @@ public final class VectorDrawing implements Drawing {
         public void draw(Graphics2D g) { g.drawImage(image, toModel, null); }
     }
 
-    /** A shape (fill and outline), or a picture ({@code picture} set; the path is then its outline and is not drawn). */
-    public record Item(Path2D path, Fill fill, Pen pen, Picture picture) {
-        public Item(Path2D path, Fill fill, Pen pen) { this(path, fill, pen, null); }
+    /**
+     * CorelDRAW's PowerClip: {@code contents} drawn only inside {@code path} (even-odd).  The container's own fill and
+     * outline are separate items around it.
+     */
+    public record Clip(Path2D path, VectorDrawing contents) {
+        public void draw(Graphics2D g) {
+            Shape old = g.getClip();
+            g.clip(path);
+            contents.draw(g);
+            g.setClip(old);
+        }
+    }
+
+    /**
+     * A shape (fill and outline), a picture ({@code picture} set) or a PowerClip's contents ({@code clip} set); for the
+     * last two the path is their outline and is not drawn.
+     */
+    public record Item(Path2D path, Fill fill, Pen pen, Picture picture, Clip clip) {
+        public Item(Path2D path, Fill fill, Pen pen) { this(path, fill, pen, null, null); }
 
         public static Item of(Picture p) {
             return new Item(new Path2D.Double(p.toModel.createTransformedShape(
-                    new Rectangle2D.Double(0, 0, p.image.getWidth(), p.image.getHeight()))), Fill.NONE, null, p);
+                    new Rectangle2D.Double(0, 0, p.image.getWidth(), p.image.getHeight()))), Fill.NONE, null, p, null);
         }
+
+        public static Item of(Clip c) { return new Item(c.path(), Fill.NONE, null, null, c); }
     }
 
     private final Rectangle2D bounds;
@@ -317,6 +335,7 @@ public final class VectorDrawing implements Drawing {
         Stroke oldStroke = g.getStroke();
         for (Item it : items) {
             if (it.picture() != null) { it.picture().draw(g); continue; }
+            if (it.clip() != null) { it.clip().draw(g); continue; }
             boolean behind = it.pen() != null && it.pen().behind();
             if (behind) stroke(g, it, scale, minDevicePx);
             if (it.fill().kind() != Fill.Kind.NONE) {

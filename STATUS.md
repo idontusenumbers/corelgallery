@@ -138,7 +138,7 @@ exported; Approximated = drawn, but not as CorelDRAW does; Not done = missing fr
 | Text (codes -20/-21, -65, -70..-73, -85, -98..-102) | Not done: skipped | 1,732 | `GALLERY1M11:Clipart/Maps/EUROPE/Spain9.CCX`<br>`GALLERY1M11:Clipart/Maps/Contnent/sa.CCX`<br>`GALLERY1M11:Clipart/FOOD/MENUS/takeout.CCX`<br>`GALLERY1M11:Clipart/Maps/CNTLAMER/BELIZBAS.CCX`<br>`GALLERY1M11:Clipart/Maps/ASIA/SPRATLY.CCX` |
 | Embedded object (codes -22/-23) | Not done: skipped | 13 | `GALLERY1M10:Clipart/Charts/PLTNCHRT.CCX`<br>`GALLERY1M11:Clipart/FISH/JUMPFISH.CCX`<br>`GALLERY1M09:Clipart/BUILDING/Residnl/VCTORIAN.CCX`<br>`GALLERY1M10:Clipart/BORDERS/Animals/TURTLE.CCX`<br>`GALLERY1M09:Clipart/Cards/Christma/CARD08.CCX` |
 | BeginProcedure / EndSection (codes -17/-18) | Ignored | 74 | `GALLERY1M09:Clipart/AFRICA/Tiles/BUCK01.CCX`<br>`GALLERY1M10:Clipart/Charts/PLTNCHRT.CCX`<br>`GALLERY1M11:Clipart/FISH/JUMPFISH.CCX`<br>`GALLERY1M10:Clipart/FAITH/CHOIR.CCX`<br>`GALLERY1M09:Clipart/AFRICA/Eastereg/EASTEG15.CCX` |
-| PowerClip container (and lens / canvas attributes) | Not done: container skipped, contents drawn unclipped | 86 | `GALLERY1M09:Clipart/AIRCRAFT/Misc/s-126.CCX`<br>`GALLERY1M09:Clipart/AFRICA/Tiles/BUCK01.CCX`<br>`GALLERY1M10:Clipart/FAITH/CHOIR.CCX`<br>`GALLERY1M09:Clipart/AFRICA/Eastereg/EASTEG15.CCX`<br>`GALLERY1M10:Clipart/Char_set/Cartoon/C.CCX` |
+| PowerClip container (56 files) and lens (attribute 0x04) | PowerClip done; lens not done (shape skipped) | 86 | `GALLERY1M09:Clipart/AIRCRAFT/Misc/s-126.CCX`<br>`GALLERY1M09:Clipart/AFRICA/Tiles/BUCK01.CCX`<br>`GALLERY1M10:Clipart/FAITH/CHOIR.CCX`<br>`GALLERY1M09:Clipart/AFRICA/Eastereg/EASTEG15.CCX`<br>`GALLERY1M10:Clipart/Char_set/Cartoon/C.CCX` |
 | Ellipse / Rectangle records (codes -66/-68) | Not done | 0 | none on the discs |
 | Clipping regions (codes -88..-90) | Not done | 0 | none on the discs |
 | Undecodable (embedded preview shown instead) | Fallback | 0 | none on the discs |
@@ -233,6 +233,19 @@ BIRD669, CORALRFF, OWL_MOON, romn0017): mean abs diff 1.3–3.5 of 255. File = R
    show complete.
 rotl entries (12 B): [running id, 1, colour idx, 1, pen idx, 1].
 
+## PowerClip containers (added 2026-12-02)
+157 containers in 56 files (attribute mask 0x10; no canvas 0x08 on the discs). After the fill and outline specs: u16
+procedure id, u8 (always 1). 'ixpc'[id] is the 'proc' that follows the record behind a JumpAbsolute (157 of 157): the
+contents. libcdr does not read containers (it drops the object). Drawn as: the container's fill, then the contents
+(decoded like the drawing, bitmaps included, and claimed so they are not drawn in place) clipped to the container's
+outline (even-odd), then its outline (or the outline first when it is drawn behind). Model: `VectorDrawing.Clip`
+(path + contents) as an `Item`; `CompactDrawing` keeps it in a fill slot. Against Corel's previews (56 files, whole
+image): 48.2 -> 20.7, all 56 better. Exports: SVG `<clipPath>`; PDF `W* n`; EPS `eoclip` (contents with full support:
+gradients, pictures, patterns, nested clips); WMF has no clip paths, so each shape inside is intersected with the clip
+(`Area`), outlines as the area they cover (`createStrokedShape`), gradient bands too; pictures inside are not clipped in
+WMF. Checked: thumbnails pixel-identical; 8 files rendered by Inkscape (SVG, WMF) and Ghostscript (PDF, EPS) match the
+app (errors 0.5-4).
+
 ## Pattern and texture fills (added 2026-12-02)
 47 shapes in 38 files. Fill record (libcdr's readFill, 16-bit): u16 tile id, u16 width, u16 height (1/1000 inch = drawing
 units), u16 x/y offset (% of a tile), u16 row/column offset %, u16 flags; then type 7/8 (two-colour bitmap): u16
@@ -304,9 +317,9 @@ odd widths untested). A pure algorithm port stays optional.
   -99/-100 Begin/EndParagraph, -101 CharInfo, -102 Characters. libcdr parses none of them (its readCommands handles only
   9, 11, 13, 66-69, 111) and reads no font table ('rott' is line styles, 2 bytes each). Clipping would be 88-90
   (AddClippingRegion, RemoveLastClippingRegion, ClearClipping): none in all 152,822 files. Also unhandled: -22/-23
-  Begin/EndEmbedded (13 files, mostly Charts), -17 BeginProcedure / -18 EndSection; PowerClip containers (attribute
-  mask 0x10; with lens 0x04 / canvas 0x08, 86 files): the container shape is skipped and its contents, the 'proc' after
-  it (behind a JumpAbsolute), are drawn in place, unclipped (e.g. AFRICA/Art/HIPPOT2); square fountain fills (30 files)
+  Begin/EndEmbedded (13 files, mostly Charts), -17 BeginProcedure / -18 EndSection; lenses (attribute 0x04, 58 records in
+  30 files, e.g. TRANSPOR/Cars/EUCAR1, Maps/EUROPE/macedonf): 4 or 8 more bytes (likely a transparency lens: u16 type 1,
+  u16 rate 500 = 50.0 %, then u16 colour, u16 operation), shape skipped; libcdr has a readLens (not yet read); square fountain fills (30 files)
   drawn as radial instead of CorelDRAW's diamond blend; PostScript fills (fill type 6, 1 shape: outline only). See the feature table for examples of each. .cdr/.wmf/.emf input.
 - Untested: portrait/odd-width WI.
 - Possible follow-ups: multi-select copy/export; copy as SVG text; more duplicate recall for differently named files;
