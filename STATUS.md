@@ -437,7 +437,8 @@ outline widths cannot be judged from these; fills and geometry can. Mean error 0
   in the viewer's export).
 - Fill box: fountain fills are laid out in the bounding box stored after each PolyCurve's node types, not the
   points' bounds. They agree within 1% for 87% of gradient shapes; they differ for shapes split off a larger one
-  (COLOPHN3's letters keep the whole line's box, and each also ends with a stray move to the text origin) and
+  (COLOPHN3's letters keep the whole line's box, and each also ends with a stray move to the text origin, which the
+  decoder now drops: a move is passed on only when a segment follows, 69 files have such letters) and
   because the points include control points. COLOPHN3 15.6 -> 6.6 against the viewer, CANDL002 2.37 -> 1.78; small
   gains in every gradient category against the previews (e.g. linear+radial 21.96 -> 21.82). `Fill.box`.
 - Conical fills: confirmed (EU_VAN4's hubcaps match the viewer within 1-3 levels round the circle; ALBATRST,

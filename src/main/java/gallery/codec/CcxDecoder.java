@@ -1133,7 +1133,7 @@ public final class CcxDecoder {
         if (fill.kind() != VectorDrawing.Fill.Kind.NONE) emitPath(d, px, tp, n, fill, null, sink);
         PathSink outline = new PathSink();
         emitPath(d, px, tp, n, VectorDrawing.Fill.NONE, null, outline);
-        sink.clip(new VectorDrawing.Clip(outline.items.get(0).path(), contents));
+        if (!outline.items.isEmpty()) sink.clip(new VectorDrawing.Clip(outline.items.get(0).path(), contents));
         if (pen != null && !behind) emitPath(d, px, tp, n, VectorDrawing.Fill.NONE, pen, sink);
     }
 
@@ -1359,38 +1359,33 @@ public final class CcxDecoder {
 
     /** Sends a PolyCurve's points (n points at {@code px}, node types at {@code tp}) to the sink as one shape. */
     private static void emitPath(byte[] d, int px, int tp, int n, VectorDrawing.Fill fill, VectorDrawing.Pen pen, Sink sink) {
-        sink.begin(fill, pen, n);
-        boolean open = false;
+        // a move is passed on only when a segment follows it: text converted to curves ends each letter with a lone
+        // move to the text's origin, which would otherwise stretch the shape's bounds; a shape with no segment at
+        // all is not passed on
+        boolean begun = false, open = false, moved = false;
+        int mx = 0, my = 0;
         for (int i = 0; i < n; ) {
-            int t = d[tp + i] & 0xff;
+            int t = d[tp + i] & 0xff, kind = t & 0xC0;
             int x = s16(d, px + 4 * i), y = s16(d, px + 4 * i + 2);
-            int kind = t & 0xC0;
+            boolean cubic = kind == 0xC0 && i + 2 < n && (d[tp + i + 1] & 0xC0) == 0xC0 && (d[tp + i + 2] & 0xC0) == 0x80;
             if (kind == 0) {                                // move
-                sink.moveTo(x, y);
-                open = true;
+                mx = x;
+                my = y;
+                open = moved = true;
                 i++;
-            } else if (!open) {
-                i++;
-            } else if (kind == 0x40) {                      // line
-                sink.lineTo(x, y);
-                if ((t & 8) != 0 && nextIsMoveOrEnd(d, tp, n, i)) sink.closePath();
-                i++;
-            } else if (kind == 0xC0 && i + 2 < n && (d[tp + i + 1] & 0xC0) == 0xC0 && (d[tp + i + 2] & 0xC0) == 0x80) {
-                // cubic Bezier: two control points (0xC0) followed by the end node (0x80)
-                sink.curveTo(x, y,
-                        s16(d, px + 4 * (i + 1)), s16(d, px + 4 * (i + 1) + 2),
-                        s16(d, px + 4 * (i + 2)), s16(d, px + 4 * (i + 2) + 2));
-                if ((d[tp + i + 2] & 8) != 0 && nextIsMoveOrEnd(d, tp, n, i + 2)) sink.closePath();
-                i += 3;
-            } else if (kind == 0x80) {                      // stray end node: treat as a straight segment
-                sink.lineTo(x, y);
-                if ((t & 8) != 0 && nextIsMoveOrEnd(d, tp, n, i)) sink.closePath();
-                i++;
-            } else {
-                i++;
+                continue;
             }
+            // a line, a cubic (two control points 0xC0, then the end node 0x80), or a stray end node (as a line)
+            if (!open || kind != 0x40 && kind != 0x80 && !cubic) { i++; continue; }
+            if (!begun) { sink.begin(fill, pen, n); begun = true; }
+            if (moved) { sink.moveTo(mx, my); moved = false; }
+            int last = cubic ? i + 2 : i;
+            if (cubic) sink.curveTo(x, y, s16(d, px + 4 * (i + 1)), s16(d, px + 4 * (i + 1) + 2), s16(d, px + 4 * last), s16(d, px + 4 * last + 2));
+            else sink.lineTo(x, y);
+            if ((d[tp + last] & 8) != 0 && nextIsMoveOrEnd(d, tp, n, last)) sink.closePath();
+            i = last + 1;
         }
-        sink.end();
+        if (begun) sink.end();
     }
 
     /** A closed subpath carries its 0x08 flag on its last segment; close only there. */
