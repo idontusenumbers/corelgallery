@@ -20,17 +20,26 @@ public final class VectorDrawing implements Drawing {
      * and radial only); {@code centreX}, {@code centreY} place the centre of a radial or conical fill as a share of the
      * shape's bounding box (0.5, 0.5 = its middle; y down).
      */
-    public record Fill(Kind kind, int rgb, double angleDeg, List<Stop> stops, double pad, double centreX, double centreY, Tile tile) {
+    public record Fill(Kind kind, int rgb, double angleDeg, List<Stop> stops, double pad, double centreX, double centreY, Tile tile,
+                       double opacity) {
         /**
          * CONICAL: the colour depends on the direction from the centre (see {@link #conicalPos}).  PATTERN: the shape is
          * tiled with {@code tile}; {@code rgb} is then the tile's average colour, for formats that cannot tile.
          */
         public enum Kind { NONE, SOLID, LINEAR, RADIAL, CONICAL, PATTERN }
         public static final Fill NONE = new Fill(Kind.NONE, 0, 0, List.of());
-        public Fill(Kind kind, int rgb, double angleDeg, List<Stop> stops) { this(kind, rgb, angleDeg, stops, 0, 0.5, 0.5, null); }
+        public Fill(Kind kind, int rgb, double angleDeg, List<Stop> stops) { this(kind, rgb, angleDeg, stops, 0, 0.5, 0.5, null, 1); }
         public Fill(Kind kind, int rgb, double angleDeg, List<Stop> stops, double pad, double centreX, double centreY) {
-            this(kind, rgb, angleDeg, stops, pad, centreX, centreY, null);
+            this(kind, rgb, angleDeg, stops, pad, centreX, centreY, null, 1);
         }
+        public Fill(Kind kind, int rgb, double angleDeg, List<Stop> stops, double pad, double centreX, double centreY, Tile tile) {
+            this(kind, rgb, angleDeg, stops, pad, centreX, centreY, tile, 1);
+        }
+        /**
+         * This fill drawn {@code opacity} opaque (0..1), as CorelDRAW's transparency lens draws a shape.  Honoured for solid
+         * fills, the only kind lenses use on the discs.
+         */
+        public Fill withOpacity(double opacity) { return new Fill(kind, rgb, angleDeg, stops, pad, centreX, centreY, tile, opacity); }
         public static Fill pattern(Tile tile) { return new Fill(Kind.PATTERN, tile.averageRgb(), 0, List.of(), 0, 0.5, 0.5, tile); }
         public boolean isGradient() { return kind == Kind.LINEAR || kind == Kind.RADIAL || kind == Kind.CONICAL; }
         private static final Fill[] SOLID = new Fill[4096];   // recently used solid fills (immutable: sharing is safe)
@@ -281,7 +290,11 @@ public final class VectorDrawing implements Drawing {
 
     /** The Java2D paint for a fill over a shape with bounds {@code b}. */
     public static Paint paint(Fill f, Rectangle2D b) {
-        if (f.kind() == Fill.Kind.SOLID) return color(f.rgb());
+        if (f.kind() == Fill.Kind.SOLID) {
+            if (f.opacity() >= 1) return color(f.rgb());
+            int a = (int) Math.round(Math.max(0, Math.min(1, f.opacity())) * 255);
+            return new Color((f.rgb() >> 16) & 255, (f.rgb() >> 8) & 255, f.rgb() & 255, a);
+        }
         if (f.kind() == Fill.Kind.PATTERN) return new PatternPaint(f.tile(), f.tile().anchor(b));
         List<Stop> st = normalizedStops(f);
         if (st.size() < 2 || b.getWidth() < 1e-6 && b.getHeight() < 1e-6) {

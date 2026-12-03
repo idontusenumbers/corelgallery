@@ -117,7 +117,7 @@ exported; Approximated = drawn, but not as CorelDRAW does; Not done = missing fr
 |---|---|---|---|
 | Solid fill | Done | 148,137 | `GALLERY1M11:Clipart/HOME/Housfurn/BIT0~100.CCX`<br>`GALLERY1M11:Clipart/FOOD/Fish/SALMON2.CCX`<br>`GALLERY1M13:Clipart/PEOPLE/Men/PE002854.CCX`<br>`GALLERY1M14:Clipart/Symbols/Yellow/JAPAN212.CCX`<br>`GALLERY1M13:Clipart/SPORTS/Hockey/HOCKEYG.CCX` |
 | Outline | Done | 53,453 | `GALLERY1M11:Clipart/HOME/Housfurn/BIT0~100.CCX`<br>`GALLERY1M11:Clipart/FOOD/Fish/SALMON2.CCX`<br>`GALLERY1M13:Clipart/SPORTS/Hockey/HOCKEYG.CCX`<br>`GALLERY1M13:Clipart/Spec_occ/Holiday2/Holichrs/R09.CCX`<br>`GALLERY1M12:clipart/Police/TRAFFIC/Vehicles/2vcsp2db.CCX` |
-| Outline drawn behind its fill | Done | 15,733 | `GALLERY1M11:Clipart/Maps/EUROPE/Spain9.CCX`<br>`GALLERY1M11:Clipart/FOOD/Food2/FOOD293.CCX`<br>`GALLERY1M10:Clipart/Char_set/Fancy/FANCY022.CCX`<br>`GALLERY1M12:clipart/Misc/COOPER1/ANIMALS/POKCAT6.CCX`<br>`GALLERY1M09:Clipart/Asia/ASIAPPL/CBOY1.CCX` |
+| Outline drawn behind its fill | Done | 15,727 | `GALLERY1M11:Clipart/Maps/EUROPE/Spain9.CCX`<br>`GALLERY1M11:Clipart/FOOD/Food2/FOOD293.CCX`<br>`GALLERY1M10:Clipart/Char_set/Fancy/FANCY022.CCX`<br>`GALLERY1M12:clipart/Misc/COOPER1/ANIMALS/POKCAT6.CCX`<br>`GALLERY1M09:Clipart/Asia/ASIAPPL/CBOY1.CCX` |
 | Linear fountain fill | Done | 3,607 | `GALLERY1M10:Clipart/Char_set/Fancy/FANCY022.CCX`<br>`GALLERY1M11:Clipart/Insects/Flying/FLYIN002.CCX`<br>`GALLERY1M13:Clipart/SPORTS/Individl/matador1.CCX`<br>`GALLERY1M13:Clipart/PEOPLE/MISC/MISC0022.CCX`<br>`GALLERY1M10:Clipart/COMMUNIC/Hands/HANDS067.CCX` |
 | Linear fountain with edge pad | Done | 988 | `GALLERY1M10:Clipart/Charts/CARC.CCX`<br>`GALLERY1M14:Clipart/TRANSPOR/Vans/EU_VAN4.CCX`<br>`GALLERY1M10:Clipart/BORDERS/FRAMES/FRAME082.CCX`<br>`GALLERY1M14:Clipart/TRANSPOR/Misc/SUBMRIN2.CCX`<br>`GALLERY1M11:Clipart/Office/Supplies/STUFF080.CCX` |
 | Radial fountain fill | Done | 755 | `GALLERY1M13:Clipart/PEOPLE/MISC/MISC0022.CCX`<br>`GALLERY1M10:Clipart/Designs/DECOR4.CCX`<br>`GALLERY1M09:Clipart/Birds/Watrfowl/ALBATRST.CCX`<br>`GALLERY1M09:Clipart/Birds/Songbrds/BACHWARB.CCX`<br>`GALLERY1M13:Clipart/SPORTS/Cycling/BIKE0009.CCX` |
@@ -138,7 +138,8 @@ exported; Approximated = drawn, but not as CorelDRAW does; Not done = missing fr
 | Text (codes -20/-21, -65, -70..-73, -85, -98..-102) | Not done: skipped | 1,732 | `GALLERY1M11:Clipart/Maps/EUROPE/Spain9.CCX`<br>`GALLERY1M11:Clipart/Maps/Contnent/sa.CCX`<br>`GALLERY1M11:Clipart/FOOD/MENUS/takeout.CCX`<br>`GALLERY1M11:Clipart/Maps/CNTLAMER/BELIZBAS.CCX`<br>`GALLERY1M11:Clipart/Maps/ASIA/SPRATLY.CCX` |
 | Embedded object (codes -22/-23) | Not done: skipped | 13 | `GALLERY1M10:Clipart/Charts/PLTNCHRT.CCX`<br>`GALLERY1M11:Clipart/FISH/JUMPFISH.CCX`<br>`GALLERY1M09:Clipart/BUILDING/Residnl/VCTORIAN.CCX`<br>`GALLERY1M10:Clipart/BORDERS/Animals/TURTLE.CCX`<br>`GALLERY1M09:Clipart/Cards/Christma/CARD08.CCX` |
 | BeginProcedure / EndSection (codes -17/-18) | Ignored | 74 | `GALLERY1M09:Clipart/AFRICA/Tiles/BUCK01.CCX`<br>`GALLERY1M10:Clipart/Charts/PLTNCHRT.CCX`<br>`GALLERY1M11:Clipart/FISH/JUMPFISH.CCX`<br>`GALLERY1M10:Clipart/FAITH/CHOIR.CCX`<br>`GALLERY1M09:Clipart/AFRICA/Eastereg/EASTEG15.CCX` |
-| PowerClip container (56 files) and lens (attribute 0x04) | PowerClip done; lens not done (shape skipped) | 86 | `GALLERY1M09:Clipart/AIRCRAFT/Misc/s-126.CCX`<br>`GALLERY1M09:Clipart/AFRICA/Tiles/BUCK01.CCX`<br>`GALLERY1M10:Clipart/FAITH/CHOIR.CCX`<br>`GALLERY1M09:Clipart/AFRICA/Eastereg/EASTEG15.CCX`<br>`GALLERY1M10:Clipart/Char_set/Cartoon/C.CCX` |
+| PowerClip container | Done (contents clipped) | 56 | `GALLERY1M09:Clipart/AFRICA/Tiles/BUCK01.CCX`<br>`GALLERY1M10:Clipart/FAITH/CHOIR.CCX`<br>`GALLERY1M09:Clipart/AFRICA/Eastereg/EASTEG15.CCX`<br>`GALLERY1M10:Clipart/Char_set/Cartoon/C.CCX`<br>`GALLERY1M09:Clipart/AFRICA/Dolls/ALIEN07.CCX` |
+| Lens (glass: partly transparent fill) | Done (EPS, WMF: mixed toward white) | 30 | `GALLERY1M09:Clipart/AIRCRAFT/Misc/s-126.CCX`<br>`GALLERY1M14:Clipart/TRANSPOR/Cars/EUCAR1.CCX`<br>`GALLERY1M11:Clipart/Flags/Flyflag/macedonf.CCX`<br>`GALLERY1M14:Clipart/TRANSPOR/Trucks/EU_TRUK6.CCX`<br>`GALLERY1M14:Clipart/TRAVEL/Misc/CARAVAN1.CCX` |
 | Ellipse / Rectangle records (codes -66/-68) | Not done | 0 | none on the discs |
 | Clipping regions (codes -88..-90) | Not done | 0 | none on the discs |
 | Undecodable (embedded preview shown instead) | Fallback | 0 | none on the discs |
@@ -233,6 +234,15 @@ BIRD669, CORALRFF, OWL_MOON, romn0017): mean abs diff 1.3–3.5 of 255. File = R
    show complete.
 rotl entries (12 B): [running id, 1, colour idx, 1, pen idx, 1].
 
+## Lenses (added 2026-12-02)
+58 PolyCurves in 30 files (attribute 0x04, mostly car windows and flag maps). libcdr's readLens: u8 type (1 glass, 2
+magnify, 3 fisheye, 4 wireframe); glass: u8 tint method, u16 rate (0.1 %), u16 colour, u16 range procedure. All 58 are
+glass with the lens colour equal to the shape's solid fill; tint method 0 (54) or 1 (4 flag maps). Drawn as the fill
+made partly transparent (`Fill.opacity`, solid fills only). The rate is the opacity, as libcdr reads it: Okyou's rate
+1000 matches Corel's preview as fully opaque (18.0) and not as invisible (41.9); greecef and macedonf (tint 1) also fit
+opacity better. All 30 files: 12.4 (shapes skipped) -> 11.4. Exports: SVG fill-opacity; PDF/AI ExtGState /ca; EPS and
+WMF have no transparency: the colour is mixed toward white by the opacity (right over white).
+
 ## PowerClip containers (added 2026-12-02)
 157 containers in 56 files (attribute mask 0x10; no canvas 0x08 on the discs). After the fill and outline specs: u16
 procedure id, u8 (always 1). 'ixpc'[id] is the 'proc' that follows the record behind a JumpAbsolute (157 of 157): the
@@ -317,9 +327,7 @@ odd widths untested). A pure algorithm port stays optional.
   -99/-100 Begin/EndParagraph, -101 CharInfo, -102 Characters. libcdr parses none of them (its readCommands handles only
   9, 11, 13, 66-69, 111) and reads no font table ('rott' is line styles, 2 bytes each). Clipping would be 88-90
   (AddClippingRegion, RemoveLastClippingRegion, ClearClipping): none in all 152,822 files. Also unhandled: -22/-23
-  Begin/EndEmbedded (13 files, mostly Charts), -17 BeginProcedure / -18 EndSection; lenses (attribute 0x04, 58 records in
-  30 files, e.g. TRANSPOR/Cars/EUCAR1, Maps/EUROPE/macedonf): 4 or 8 more bytes (likely a transparency lens: u16 type 1,
-  u16 rate 500 = 50.0 %, then u16 colour, u16 operation), shape skipped; libcdr has a readLens (not yet read); square fountain fills (30 files)
+  Begin/EndEmbedded (13 files, mostly Charts), -17 BeginProcedure / -18 EndSection; square fountain fills (30 files)
   drawn as radial instead of CorelDRAW's diamond blend; PostScript fills (fill type 6, 1 shape: outline only). See the feature table for examples of each. .cdr/.wmf/.emf input.
 - Untested: portrait/odd-width WI.
 - Possible follow-ups: multi-select copy/export; copy as SVG text; more duplicate recall for differently named files;

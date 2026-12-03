@@ -93,7 +93,7 @@ final class WmfWriter {
                 if (f.isGradient() && st.size() >= 2) {
                     gradient(path, f, st, it.path().getBounds2D(), t);
                 } else {
-                    fill(path, f.kind() == VectorDrawing.Fill.Kind.SOLID || st.isEmpty() ? f.rgb() : st.get(0).rgb());
+                    fill(path, f.kind() == VectorDrawing.Fill.Kind.SOLID ? Exporter.opaqueColour(f) : st.isEmpty() ? f.rgb() : st.get(0).rgb());
                 }
             }
             if (!behind) stroke(path, pen, s);

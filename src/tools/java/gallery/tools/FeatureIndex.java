@@ -58,7 +58,7 @@ public final class FeatureIndex {
             new Feature("Embedded object (codes -22/-23)", "Not done: skipped", f -> f.codes.contains(-22)),
             new Feature("BeginProcedure / EndSection (codes -17/-18)", "Ignored", f -> f.codes.contains(-17)),
             new Feature("PowerClip container", "Done (contents clipped)", f -> f.container),
-            new Feature("Lens (transparency etc.)", "Not done: shape skipped", f -> f.lens),
+            new Feature("Lens (glass: partly transparent fill)", "Done (EPS, WMF: mixed toward white)", f -> f.lens),
             new Feature("Ellipse / Rectangle records (codes -66/-68)", "Not done", f -> f.codes.contains(-66) || f.codes.contains(-68)),
             new Feature("Clipping regions (codes -88..-90)", "Not done", f -> f.codes.contains(-88) || f.codes.contains(-89)),
             new Feature("Undecodable (embedded preview shown instead)", "Fallback", f -> f.undecodable));

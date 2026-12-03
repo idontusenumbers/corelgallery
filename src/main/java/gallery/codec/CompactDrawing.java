@@ -362,7 +362,7 @@ public final class CompactDrawing implements Drawing {
             xyStart[n + 1] = nxy;
             fill[n] = switch (f.kind()) {
                 case NONE -> null;
-                case SOLID -> color(f.rgb());
+                case SOLID -> f.opacity() < 1 ? VectorDrawing.paint(f, null) : color(f.rgb());   // a lens: partly transparent
                 // gradients depend on the shape's bounds, exactly as VectorDrawing works them out when it draws
                 default -> VectorDrawing.paint(f, itemBounds(n));
             };

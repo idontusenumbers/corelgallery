@@ -186,6 +186,7 @@ public final class Exporter {
             String fillAttr = "none", conical = null;
             if (f.kind() == VectorDrawing.Fill.Kind.SOLID) {
                 fillAttr = hex(f.rgb());
+                if (f.opacity() < 1) fillAttr += "\" fill-opacity=\"" + exact(Math.max(0, f.opacity()));   // a lens
             } else if (f.kind() == VectorDrawing.Fill.Kind.PATTERN) {
                 String id = "p" + (++gid[0]);
                 defs.append(svgPattern(id, f.tile(), f.tile().anchor(it.path().getBounds2D()), defs, gid));
@@ -423,7 +424,17 @@ public final class Exporter {
         return out;
     }
 
-    private static int flatColour(VectorDrawing.Fill f) {
+    /**
+     * A fill's colour for formats with no transparency (EPS, WMF): a partly transparent solid fill (a lens) mixed toward
+     * white by its opacity, which is right over white and close over light colours.
+     */
+    static int opaqueColour(VectorDrawing.Fill f) {
+        int c = flatColour(f);
+        if (f.kind() != VectorDrawing.Fill.Kind.SOLID || f.opacity() >= 1) return c;
+        return VectorDrawing.mix(0xFFFFFF, c, Math.max(0, f.opacity()));
+    }
+
+    static int flatColour(VectorDrawing.Fill f) {
         if (f.kind() == VectorDrawing.Fill.Kind.SOLID) return f.rgb();
         List<VectorDrawing.Stop> st = VectorDrawing.normalizedStops(f);
         return st.isEmpty() ? f.rgb() : st.get(0).rgb();
@@ -508,6 +519,15 @@ public final class Exporter {
             }
             res.append(pres).append(">>");
         }
+        // graphics states for partly transparent fills (lenses), named /A<alpha> in the content
+        java.util.TreeSet<String> alphas = new java.util.TreeSet<>();
+        java.util.regex.Matcher am = java.util.regex.Pattern.compile("/A([0-9_]+) gs").matcher(content);
+        while (am.find()) alphas.add(am.group(1));
+        if (!alphas.isEmpty()) {
+            res.append(" /ExtGState << ");
+            for (String a : alphas) res.append("/A").append(a).append(" << /ca ").append(a.replace('_', '.')).append(" >> ");
+            res.append(">>");
+        }
         writeObj(out, offsets, "<< /Type /Catalog /Pages 2 0 R >>");
         writeObj(out, offsets, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
         writeObj(out, offsets, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 " + num(pw) + " " + num(ph)
@@ -564,6 +584,10 @@ public final class Exporter {
                 } else if (isGradient(f)) {
                     shadings.add(shadingDict(f, it.path().getBounds2D(), false));
                     content.append("q\n").append(path).append("W* n\n/Sh").append(shadings.size()).append(" sh\nQ\n");
+                } else if (f.kind() == VectorDrawing.Fill.Kind.SOLID && f.opacity() < 1) {
+                    // a lens: the fill partly transparent, through a graphics state named after its alpha
+                    String a = exact(Math.max(0, f.opacity()));
+                    content.append("q /A").append(a.replace('.', '_')).append(" gs ").append(rgb01(f.rgb())).append(" rg\n").append(path).append("f*\nQ\n");
                 } else {
                     content.append(rgb01(flatColour(f))).append(" rg\n").append(path).append("f*\n");
                 }
@@ -648,7 +672,7 @@ public final class Exporter {
                     sb.append("gsave newpath\n").append(path).append("eoclip newpath\n")
                             .append(shadingDict(f, it.path().getBounds2D(), true)).append(" shfill\ngrestore\n");
                 } else {
-                    sb.append(rgb01(flatColour(f))).append(" setrgbcolor\nnewpath\n").append(path).append("eofill\n");
+                    sb.append(rgb01(opaqueColour(f))).append(" setrgbcolor\nnewpath\n").append(path).append("eofill\n");
                 }
             }
             if (!behind) sb.append(strokeOps);

@@ -630,7 +630,7 @@ public final class CcxDecoder {
         VectorDrawing.Pen[] outlinePens = c.pens;
         if (q >= end) return;
         int mask = d[q++] & 0xff;
-        if ((mask & 0xEC) != 0) return;             // lens / canvas: not drawn yet (container 0x10 is below)
+        if ((mask & 0xE8) != 0) return;             // canvas: not drawn (lens 0x04 and container 0x10 are below)
         VectorDrawing.Fill fill = VectorDrawing.Fill.NONE;
         VectorDrawing.Pen pen = null;
         if ((mask & 1) != 0) {
@@ -718,6 +718,21 @@ public final class CcxDecoder {
             int oi = u16(d, q);
             q += 2;
             if (oi >= 1 && oi <= outlinePens.length) pen = outlinePens[oi - 1];
+        }
+        if ((mask & 4) != 0) {
+            // lens (libcdr's readLens): u8 type; 1 glass: u8 tint method, u16 rate (0.1 %), u16 colour, u16 range
+            // procedure; 2 magnify, 3 fisheye: u16, u16; 4 wireframe: u8, u16, u8, u16, u16.  Only glass occurs on the
+            // discs (58 shapes, colour = the shape's own solid fill): the fill drawn partly transparent.
+            if (q >= end) return;
+            int type = d[q] & 0xff;
+            int len = switch (type) { case 1 -> 8; case 2, 3 -> 5; case 4 -> 9; default -> -1; };
+            if (len < 0 || q + len > end) return;
+            if (type == 1 && fill.kind() != VectorDrawing.Fill.Kind.NONE) {
+                double rate = Math.min(1000, u16(d, q + 2)) / 1000.0;
+                // the rate is the opacity, as libcdr reads it: Okyou's rate 1000 is drawn fully opaque in Corel's preview
+                fill = fill.withOpacity(rate);
+            }
+            q += len;
         }
         VectorDrawing contents = null;
         if ((mask & 0x10) != 0) {
