@@ -126,7 +126,7 @@ exported; Approximated = drawn, but not as CorelDRAW does; Not done = missing fr
 | Pantone colour (colour model 1) | Done (colours measured from the previews) | 118 | `GALLERY1M13:Clipart/Signs/TRAFFIC/DPX.CCX`<br>`GALLERY1M13:Clipart/SPORTS/Individl/ROLL3.CCX`<br>`GALLERY1M13:Clipart/SPORTS/Water/SURFER.CCX`<br>`GALLERY1M11:Clipart/INDUSTRY/FORKLFT2.CCX`<br>`GALLERY1M13:Clipart/SPACE/Shuttles/COLUMBAC.CCX` |
 | Outline with butt (flat) ends | Done (thinner than a pixel: round) | 49,098 | `GALLERY1M11:Clipart/HOME/Housfurn/BIT0~100.CCX`<br>`GALLERY1M11:Clipart/FOOD/Fish/SALMON2.CCX`<br>`GALLERY1M13:Clipart/SPORTS/Hockey/HOCKEYG.CCX`<br>`GALLERY1M13:Clipart/Spec_occ/Holiday2/Holichrs/R09.CCX`<br>`GALLERY1M12:clipart/Police/TRAFFIC/Vehicles/2vcsp2db.CCX` |
 | Outline with square ends | Done | 628 | `GALLERY1M13:Clipart/Spec_occ/Christma/SKIER1.CCX`<br>`GALLERY1M13:Clipart/Prehist/Dinosaur/DINO_EGG.CCX`<br>`GALLERY1M10:Clipart/Crests/EUROPE/TIROL.CCX`<br>`GALLERY1M10:Clipart/Fam_tree/Animals/Ln_Demi.CCX`<br>`GALLERY1M10:Clipart/Charts/BOTTLES.CCX` |
-| Outline with mitred corners | Done (5 degree miter limit: unverified) | 44,336 | `GALLERY1M11:Clipart/HOME/Housfurn/BIT0~100.CCX`<br>`GALLERY1M11:Clipart/FOOD/Fish/SALMON2.CCX`<br>`GALLERY1M13:Clipart/SPORTS/Hockey/HOCKEYG.CCX`<br>`GALLERY1M13:Clipart/Spec_occ/Holiday2/Holichrs/R09.CCX`<br>`GALLERY1M12:clipart/Police/TRAFFIC/Vehicles/2vcsp2db.CCX` |
+| Outline with mitred corners | Done (5.5 degree miter limit, from the viewer's exports) | 44,336 | `GALLERY1M11:Clipart/HOME/Housfurn/BIT0~100.CCX`<br>`GALLERY1M11:Clipart/FOOD/Fish/SALMON2.CCX`<br>`GALLERY1M13:Clipart/SPORTS/Hockey/HOCKEYG.CCX`<br>`GALLERY1M13:Clipart/Spec_occ/Holiday2/Holichrs/R09.CCX`<br>`GALLERY1M12:clipart/Police/TRAFFIC/Vehicles/2vcsp2db.CCX` |
 | Outline with bevelled corners | Done | 5,284 | `GALLERY1M10:Clipart/Charts/TRAINGRF.CCX`<br>`GALLERY1M10:Clipart/Char_set/Fancy/FANCY022.CCX`<br>`GALLERY1M11:Clipart/Insects/Flying/FLYIN002.CCX`<br>`GALLERY1M13:Clipart/SPORTS/Individl/matador1.CCX`<br>`GALLERY1M13:Clipart/PEOPLE/MISC/MISC0022.CCX` |
 | Dashed outline | Done | 617 | `GALLERY1M11:Clipart/Maps/MIDEAST/Yemen9.CCX`<br>`GALLERY1M11:Clipart/Maps/USA/KANSASCY.CCX`<br>`GALLERY1M10:Clipart/Charts/CARC.CCX`<br>`GALLERY1M11:Clipart/Maps/EUROPE/BALTCSEA.CCX`<br>`GALLERY1M10:Clipart/Dental/Teeth/CROWN.CCX` |
 | Calligraphic pen (nib stretched or turned) | Done (exports: the outline as a filled shape) | 2,198 | `GALLERY1M09:Clipart/Awards/Ribbons/SYMB531.CCX`<br>`GALLERY1M13:Clipart/PEOPLE/Humorous/HUMOR188.CCX`<br>`GALLERY1M10:Clipart/Char_set/Medievl0/MCR.ccx`<br>`GALLERY1M13:Clipart/PEOPLE/Bus_men/MANFRONT.CCX`<br>`GALLERY1M09:Clipart/Animals/Wild/WEASEL.CCX` |
@@ -136,8 +136,8 @@ exported; Approximated = drawn, but not as CorelDRAW does; Not done = missing fr
 | Radial fountain fill | Done | 755 | `GALLERY1M13:Clipart/PEOPLE/MISC/MISC0022.CCX`<br>`GALLERY1M10:Clipart/Designs/DECOR4.CCX`<br>`GALLERY1M09:Clipart/Birds/Watrfowl/ALBATRST.CCX`<br>`GALLERY1M09:Clipart/Birds/Songbrds/BACHWARB.CCX`<br>`GALLERY1M13:Clipart/SPORTS/Cycling/BIKE0009.CCX` |
 | Radial with centre offset | Done | 541 | `GALLERY1M10:Clipart/Designs/DECOR4.CCX`<br>`GALLERY1M09:Clipart/Birds/Watrfowl/ALBATRST.CCX`<br>`GALLERY1M09:Clipart/Birds/Songbrds/BACHWARB.CCX`<br>`GALLERY1M13:Clipart/Science/Symbols/PYRENE.CCX`<br>`GALLERY1M11:Clipart/Office/Supplies/STUFF057.CCX` |
 | Radial with edge pad | Done | 217 | `GALLERY1M10:Clipart/Designs/DECOR4.CCX`<br>`GALLERY1M09:Clipart/Birds/Watrfowl/ALBATRST.CCX`<br>`GALLERY1M09:Clipart/Birds/Songbrds/BACHWARB.CCX`<br>`GALLERY1M13:Clipart/Science/Symbols/PYRENE.CCX`<br>`GALLERY1M11:Clipart/Japan/Newyear/Usagi_3.CCX` |
-| Conical fountain fill | Done (weakest evidence) | 107 | `GALLERY1M14:Clipart/TRANSPOR/Vans/EU_VAN4.CCX`<br>`GALLERY1M09:Clipart/Birds/Watrfowl/ALBATRST.CCX`<br>`GALLERY1M09:Clipart/Birds/Songbrds/BACHWARB.CCX`<br>`GALLERY1M14:Clipart/TRANSPOR/Service/BRAKCYLC.CCX`<br>`GALLERY1M10:Clipart/COMMUNIC/Telephne/CELPHON2.CCX` |
-| Square fountain fill | Done (modest evidence) | 30 | `GALLERY1M13:Clipart/SPORTS/Cycling/BIKE0009.CCX`<br>`GALLERY1M09:Clipart/Cards/Christma/season1.CCX`<br>`GALLERY1M11:Clipart/HOME/Furnitre/TABLE002.CCX`<br>`GALLERY1M13:Clipart/Spec_occ/Christma/Xmasmisc/CANDL002.CCX`<br>`GALLERY1M13:Clipart/SPORTS/Vehicles/DRAGSTER.CCX` |
+| Conical fountain fill | Done (checked against the viewer's exports) | 107 | `GALLERY1M14:Clipart/TRANSPOR/Vans/EU_VAN4.CCX`<br>`GALLERY1M09:Clipart/Birds/Watrfowl/ALBATRST.CCX`<br>`GALLERY1M09:Clipart/Birds/Songbrds/BACHWARB.CCX`<br>`GALLERY1M14:Clipart/TRANSPOR/Service/BRAKCYLC.CCX`<br>`GALLERY1M10:Clipart/COMMUNIC/Telephne/CELPHON2.CCX` |
+| Square fountain fill | Done (rotated squares: size open) | 30 | `GALLERY1M13:Clipart/SPORTS/Cycling/BIKE0009.CCX`<br>`GALLERY1M09:Clipart/Cards/Christma/season1.CCX`<br>`GALLERY1M11:Clipart/HOME/Furnitre/TABLE002.CCX`<br>`GALLERY1M13:Clipart/Spec_occ/Christma/Xmasmisc/CANDL002.CCX`<br>`GALLERY1M13:Clipart/SPORTS/Vehicles/DRAGSTER.CCX` |
 | Custom fountain, 3+ colours | Done | 950 | `GALLERY1M13:Clipart/SPORTS/Individl/matador1.CCX`<br>`GALLERY1M13:Clipart/Science/Equipmnt/FLASK001.CCX`<br>`GALLERY1M10:Clipart/FANTASY/saucer.CCX`<br>`GALLERY1M14:Clipart/TRANSPOR/Vans/EU_VAN4.CCX`<br>`GALLERY1M10:Clipart/Char_set/Greek3/OMICORN.CCX` |
 | Two-colour fountain storing both stops at 0 | Done (blends fully) | 135 | `GALLERY1M13:Clipart/Spec_occ/Misc/FIREC002.CCX`<br>`GALLERY1M11:Clipart/Japan/Design/ship-3.CCX`<br>`GALLERY1M11:Clipart/Office/Watermrk/WATRM203.CCX`<br>`GALLERY1M10:Clipart/Char_set/Pool/POOL0001.ccx`<br>`GALLERY1M13:Clipart/SPORTS/Hockey/HOCKY001.CCX` |
 | Shapes inside 'proc' chunks | Done (drawn in place) | 74 | `GALLERY1M09:Clipart/AFRICA/Tiles/BUCK01.CCX`<br>`GALLERY1M10:Clipart/Charts/PLTNCHRT.CCX`<br>`GALLERY1M11:Clipart/FISH/JUMPFISH.CCX`<br>`GALLERY1M10:Clipart/FAITH/CHOIR.CCX`<br>`GALLERY1M09:Clipart/AFRICA/Eastereg/EASTEG15.CCX` |
@@ -405,7 +405,10 @@ u16 n, n x (s16 x, s16 y), n node types, u16 pullback; the tip at the origin poi
 Model: `VectorDrawing.Pen(rgb, width, behind, cap, join, dash, nib)`. The nib is the pen's matrix turned by its angle
 and squashed by its aspect; when its two scales agree (almost every pen) it reduces to a width (x sqrt|det|),
 otherwise the pen is calligraphic and strokes in nib space (the stroked outline of a round pen, mapped by the nib).
-Miter limit: 5 degrees (1/sin 2.5 = 22.9), unverified: the previews score 5, 15, 30 and 45 degrees within 0.01. Lines
+Miter limit: 5.5 degrees (1/sin 2.75 = 20.8), from the Gallery viewer's WMF exports (the previews could not tell: 5 to
+45 degrees scored within 0.01). On the full canvas SYMBL92 and RecycleA score worse below a ratio of 15, COLOPHN3's
+face worse below 19, and COLOPHN3's mouth corner (ratio 22.5) is bevelled by the viewer, while 5 degrees (22.9) drew
+it as a long spike; FAWN and C1B barely care. So Corel's limit lies between ratios 19 and 22.4. Lines
 thinner than the smallest visible width are drawn with round ends and corners, as Corel's (and Windows') one-pixel
 pens draw them: with butt ends these scored worse against the previews (changed files 12.99 -> 12.93).
 Arrowheads (checked against WMF exports from the original Corel Gallery viewer in `reference/corel-wmf`, see reference/README.md): closed
@@ -421,6 +424,37 @@ Thumbnails pixel-identical (1,500 files). Exports: SVG stroke-linecap/linejoin/m
 EPS setlinecap/setlinejoin/setmiterlimit/setdash; calligraphic outlines as filled shapes in every format; WMF as above.
 8 files (calligraphic, dashed, square-capped, arrows) rendered by Inkscape (SVG, WMF) and Ghostscript (PDF, EPS) match
 the app.
+
+## Checked against the Gallery viewer's exports (2026-12-03)
+16 files exported as WMF by the original Gallery viewer (reference/README.md), rendered by Inkscape and compared with
+ours on the same canvas (the WMF canvas is the drawing's bounds). The viewer writes every outline as a hairline, so
+outline widths cannot be judged from these; fills and geometry can. Mean error 0.5 to 4.5 of 255 for most files.
+- Fountain blend mode (u16 at header + 16, before the stops): 0 two-colour, 1 and 2 rainbow, 3 custom. A two-colour
+  blend may still carry the stops of an earlier custom one (126 fills in 15 files): only its first and last colours
+  count (CELPHON2's buttons and screen: 12.5 -> 3.4 against the viewer; the 10 such files against the previews
+  15.7 -> 12.2). Rainbow blends (21 fills, COLOPHN3 and hahanohi) turn the hue round the colour wheel: mode 1
+  downwards, mode 2 upwards (COLOPHN3's red to yellow runs through magenta, blue, cyan and green in its preview and
+  in the viewer's export).
+- Fill box: fountain fills are laid out in the bounding box stored after each PolyCurve's node types, not the
+  points' bounds. They agree within 1% for 87% of gradient shapes; they differ for shapes split off a larger one
+  (COLOPHN3's letters keep the whole line's box, and each also ends with a stray move to the text origin) and
+  because the points include control points. COLOPHN3 15.6 -> 6.6 against the viewer, CANDL002 2.37 -> 1.78; small
+  gains in every gradient category against the previews (e.g. linear+radial 21.96 -> 21.82). `Fill.box`.
+- Conical fills: confirmed (EU_VAN4's hubcaps match the viewer within 1-3 levels round the circle; ALBATRST,
+  BACHWARB under 1).
+- Square fills: confirmed at 90 degrees, which nearly all are (TABLE002, DRAGSTER best at the current size).
+  Rotated squares: ACTIV006 (225 degrees, centres far outside the spring coils) matches best at the current size
+  (spring region 5.98; 0.8x 8.24, 1.2x 7.14), but season1 (55 degrees, centred) matches best about 1.33 times
+  larger. No simple rule fits both (half-diagonal, circumscribed circle, the turned box's diagonal, unrotated box
+  times |cos|+|sin| all tried); only season and season1 are affected, so the rule stays.
+- COLOPHN3's doubled text is in the file: two text objects (black shadow and rainbow) in AvantGarde Bk BT, CorelDRAW
+  6/7's default font, plus a curve copy of the rainbow text in a handwritten font, with the same vertical extent
+  and centre (the converted letters each keep the paragraph's box and end with a stray move to its origin).
+  Probably the text's own font was missing when the file was made, the text fell back to the default, and a
+  converted copy kept the look without the live text being deleted. Scanning all 152,731 files: 1,954 have live
+  text, 69 have curves converted from text, and COLOPHN3 is the only one where the two overlap.
+- TXTR-024 and LOGO_S, the worst against their previews among gradient files, match the viewer (2.7, 2.5): their
+  preview differences are CorelDRAW's look, not the decoder.
 
 ## Not done / ideas
 - Text: done (see the Text section). Clipping would be 88-90

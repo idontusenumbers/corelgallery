@@ -18,10 +18,11 @@ public final class VectorDrawing implements Drawing {
      * A fill.  For gradients (CorelDRAW's fountain fills): {@code angleDeg} is counter-clockwise from "left to right";
      * {@code pad} is the edge pad as a share (0..0.45) of the gradient at each end that stays the end colour (linear
      * and radial only); {@code centreX}, {@code centreY} place the centre of a radial or conical fill as a share of the
-     * shape's bounding box (0.5, 0.5 = its middle; y down).
+     * shape's bounding box (0.5, 0.5 = its middle; y down).  {@code box}, when set, is the box the fill is laid out in
+     * instead of the shape's bounds: the box CorelDRAW stored with the shape (see {@link #boxFor}).
      */
     public record Fill(Kind kind, int rgb, double angleDeg, List<Stop> stops, double pad, double centreX, double centreY, Tile tile,
-                       double opacity) {
+                       double opacity, Rectangle2D box) {
         /**
          * CONICAL: the colour depends on the direction from the centre (see {@link #conicalPos}).  SQUARE: on the
          * distance from the centre along the fill's rotated axes, the larger of the two (concentric squares; see
@@ -30,18 +31,26 @@ public final class VectorDrawing implements Drawing {
          */
         public enum Kind { NONE, SOLID, LINEAR, RADIAL, CONICAL, SQUARE, PATTERN }
         public static final Fill NONE = new Fill(Kind.NONE, 0, 0, List.of());
-        public Fill(Kind kind, int rgb, double angleDeg, List<Stop> stops) { this(kind, rgb, angleDeg, stops, 0, 0.5, 0.5, null, 1); }
+        public Fill(Kind kind, int rgb, double angleDeg, List<Stop> stops) { this(kind, rgb, angleDeg, stops, 0, 0.5, 0.5, null, 1, null); }
         public Fill(Kind kind, int rgb, double angleDeg, List<Stop> stops, double pad, double centreX, double centreY) {
-            this(kind, rgb, angleDeg, stops, pad, centreX, centreY, null, 1);
+            this(kind, rgb, angleDeg, stops, pad, centreX, centreY, null, 1, null);
         }
         public Fill(Kind kind, int rgb, double angleDeg, List<Stop> stops, double pad, double centreX, double centreY, Tile tile) {
-            this(kind, rgb, angleDeg, stops, pad, centreX, centreY, tile, 1);
+            this(kind, rgb, angleDeg, stops, pad, centreX, centreY, tile, 1, null);
         }
         /**
          * This fill drawn {@code opacity} opaque (0..1), as CorelDRAW's transparency lens draws a shape.  Honoured for solid
          * fills, the only kind lenses use on the discs.
          */
-        public Fill withOpacity(double opacity) { return new Fill(kind, rgb, angleDeg, stops, pad, centreX, centreY, tile, opacity); }
+        public Fill withOpacity(double opacity) { return new Fill(kind, rgb, angleDeg, stops, pad, centreX, centreY, tile, opacity, box); }
+        /** This fill laid out in {@code box} rather than in its shape's bounds. */
+        public Fill withBox(Rectangle2D box) { return new Fill(kind, rgb, angleDeg, stops, pad, centreX, centreY, tile, opacity, box); }
+        /**
+         * The box this fill is laid out in on {@code shape}: its own {@link #box} if it has one, else the shape's bounds.
+         * CorelDRAW lays fills out in the box it stored with each shape, which is the shape's extent except for shapes
+         * split off a larger one (text broken into letters keeps the whole text's box: COLOPHN3's rainbow letters).
+         */
+        public Rectangle2D boxFor(java.awt.Shape shape) { return box != null ? box : shape.getBounds2D(); }
         public static Fill pattern(Tile tile) { return new Fill(Kind.PATTERN, tile.averageRgb(), 0, List.of(), 0, 0.5, 0.5, tile); }
         public boolean isGradient() { return kind == Kind.LINEAR || kind == Kind.RADIAL || kind == Kind.CONICAL || kind == Kind.SQUARE; }
         /** Gradients no output format has, written as bands of flat colour (see {@link VectorDrawing#bandRegion}). */
@@ -103,10 +112,12 @@ public final class VectorDrawing implements Drawing {
     /** {@code behind}: the outline is painted underneath the fill, so only its outer half shows. */
     public record Pen(int rgb, double width, boolean behind, int cap, int join, float[] dash, AffineTransform nib) {
         /**
-         * Corners sharper than this are bevelled: CorelDRAW's default miter limit of 5 degrees, as Java2D's ratio
-         * (1 / sin(5 / 2 degrees)).
+         * Corners sharper than this are bevelled, as Java2D's ratio (1 / sin(angle / 2)).  Measured against the Gallery
+         * viewer's WMF exports: COLOPHN3's mouth corner (ratio 22.5) is bevelled there, so the limit is below 22.5;
+         * COLOPHN3's face scores worse below 19, SYMBL92 and RecycleA below 15.  5.5 degrees (20.8) sits in between;
+         * the 5 degrees (22.9) used before drew a spike from COLOPHN3's mouth.
          */
-        public static final float MITER_LIMIT = (float) (1 / Math.sin(Math.toRadians(2.5)));
+        public static final float MITER_LIMIT = (float) (1 / Math.sin(Math.toRadians(2.75)));
 
         public Pen(int rgb, double width) { this(rgb, width, false); }
         public Pen(int rgb, double width, boolean behind) {
@@ -452,7 +463,7 @@ public final class VectorDrawing implements Drawing {
             boolean behind = it.pen() != null && it.pen().behind();
             if (behind) stroke(g, it, scale, minDevicePx);
             if (it.fill().kind() != Fill.Kind.NONE) {
-                Rectangle2D pb = it.path().getBounds2D();
+                Rectangle2D pb = it.fill().boxFor(it.path());
                 g.setPaint(paint(it.fill(), pb));
                 g.fill(it.path());
             }

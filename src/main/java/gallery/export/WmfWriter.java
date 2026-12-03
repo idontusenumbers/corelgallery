@@ -92,7 +92,7 @@ final class WmfWriter {
             if (f.kind() != VectorDrawing.Fill.Kind.NONE) {
                 List<VectorDrawing.Stop> st = VectorDrawing.normalizedStops(f);
                 if (f.isGradient() && st.size() >= 2) {
-                    gradient(path, f, st, it.path().getBounds2D(), t);
+                    gradient(path, f, st, f.boxFor(it.path()), t);
                 } else {
                     fill(path, f.kind() == VectorDrawing.Fill.Kind.SOLID ? Exporter.opaqueColour(f) : st.isEmpty() ? f.rgb() : st.get(0).rgb());
                 }

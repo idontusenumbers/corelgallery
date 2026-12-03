@@ -3,6 +3,7 @@ package gallery.codec;
 import gallery.drawing.VectorDrawing;
 
 import java.awt.BasicStroke;
+import java.awt.Color;
 import java.awt.geom.Path2D;
 import java.awt.geom.AffineTransform;
 import java.awt.geom.Rectangle2D;
@@ -286,6 +287,25 @@ public final class CcxDecoder {
             b += w * (rgb & 255);
         }
         return (int) Math.round(r) << 16 | (int) Math.round(g) << 8 | (int) Math.round(b);
+    }
+
+    /**
+     * A rainbow blend from {@code a} to {@code b}: the hue turns round the colour wheel ({@code increasing} hue, or
+     * decreasing), saturation and brightness blend straight, as 37 stops.
+     */
+    private static List<VectorDrawing.Stop> rainbow(int a, int b, boolean increasing) {
+        float[] ha = Color.RGBtoHSB(a >> 16 & 255, a >> 8 & 255, a & 255, null), hb = Color.RGBtoHSB(b >> 16 & 255, b >> 8 & 255, b & 255, null);
+        double turn = hb[0] - ha[0];
+        if (increasing && turn < 0) turn += 1;
+        if (!increasing && turn > 0) turn -= 1;
+        List<VectorDrawing.Stop> out = new ArrayList<>();
+        for (int i = 0; i <= 36; i++) {
+            double t = i / 36.0;
+            double h = ha[0] + turn * t;
+            out.add(new VectorDrawing.Stop((int) Math.round(100 * t), Color.HSBtoRGB((float) (h - Math.floor(h)),
+                    (float) (ha[1] + (hb[1] - ha[1]) * t), (float) (ha[2] + (hb[2] - ha[2]) * t)) & 0xFFFFFF));
+        }
+        return out;
     }
 
     /** An HSB colour (9 on the discs), as libcdr converts it: hue in degrees, saturation and brightness 0..255. */
@@ -972,6 +992,7 @@ public final class CcxDecoder {
                     double pad = Math.min(45, u16(d, q + 4)) / 100.0;
                     double angle = s16(d, q + 6) / 10.0;
                     double centreX = 0.5 + s16(d, q + 10) / 100.0, centreY = 0.5 - s16(d, q + 12) / 100.0;
+                    int blend = u16(d, q + 16);   // 0 two-colour (direct), 1/2 rainbow, 3 custom
                     q += 18;
                     int ns = u16(d, q);
                     q += 2;
@@ -980,6 +1001,17 @@ public final class CcxDecoder {
                     for (int i = 0; i < ns; i++)
                         stops.add(new VectorDrawing.Stop(u16(d, q + 4 * i + 2), colour(cols, u16(d, q + 4 * i))));
                     q += 4 * ns;
+                    // a two-colour blend can keep the stops of an earlier custom one: only its ends count (CELPHON2)
+                    if (blend != 3 && ns > 2) {
+                        VectorDrawing.Stop first = stops.get(0), last = stops.get(ns - 1);
+                        stops.clear();
+                        stops.add(new VectorDrawing.Stop(0, first.rgb()));
+                        stops.add(new VectorDrawing.Stop(100, last.rgb()));
+                        ns = 2;
+                    }
+                    // rainbow blends turn the hue round the colour wheel: 1 down (COLOPHN3's red to yellow runs through
+                    // magenta, blue, cyan and green, as its preview shows), 2 up
+                    if ((blend == 1 || blend == 2) && ns >= 2) stops = rainbow(stops.get(0).rgb(), stops.get(ns - 1).rgb(), blend == 2);
                     // a few two-colour blends store both positions as 0: the blend runs from one colour to the other
                     if (ns == 2 && stops.get(1).pos() <= stops.get(0).pos())
                         stops.set(1, new VectorDrawing.Stop(100, stops.get(1).rgb()));
@@ -1082,6 +1114,13 @@ public final class CcxDecoder {
         q += 2;
         if (n == 0 || q + 5 * n > end) return;
         int px = q, tp = q + 4 * n;
+        // fills are laid out in the box stored after the node types (4 x s16), not the points' bounds: they differ for
+        // shapes split off a larger one, and the points' bounds include control points
+        if (fill.isGradient() && tp + n + 8 <= end) {
+            int x0 = s16(d, tp + n), y0 = s16(d, tp + n + 2), x1 = s16(d, tp + n + 4), y1 = s16(d, tp + n + 6);
+            if (x1 != x0 && y1 != y0)
+                fill = fill.withBox(new Rectangle2D.Double(Math.min(x0, x1), -Math.max(y0, y1), Math.abs(x1 - x0), Math.abs(y1 - y0)));
+        }
         if (contents == null) {
             Arrow[] ar = pen == null ? null : c.arrows.get(pen);
             if (ar == null) emitPath(d, px, tp, n, fill, pen, sink);

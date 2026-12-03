@@ -190,11 +190,11 @@ public final class Exporter {
                 if (f.opacity() < 1) fillAttr += "\" fill-opacity=\"" + exact(Math.max(0, f.opacity()));   // a lens
             } else if (f.kind() == VectorDrawing.Fill.Kind.PATTERN) {
                 String id = "p" + (++gid[0]);
-                defs.append(svgPattern(id, f.tile(), f.tile().anchor(it.path().getBounds2D()), defs, gid));
+                defs.append(svgPattern(id, f.tile(), f.tile().anchor(f.boxFor(it.path())), defs, gid));
                 fillAttr = "url(#" + id + ")";
             } else if (f.kind() != VectorDrawing.Fill.Kind.NONE) {
                 List<VectorDrawing.Stop> st = VectorDrawing.normalizedStops(f);
-                Rectangle2D pb = it.path().getBounds2D();
+                Rectangle2D pb = f.boxFor(it.path());
                 if (st.size() < 2) {
                     fillAttr = hex(st.isEmpty() ? f.rgb() : st.get(0).rgb());
                 } else {
@@ -619,15 +619,15 @@ public final class Exporter {
             if (behind) content.append(strokeOps);
             if (f.kind() != VectorDrawing.Fill.Kind.NONE) {
                 if (f.kind() == VectorDrawing.Fill.Kind.PATTERN) {
-                    patterns.add(new Object[]{f.tile(), f.tile().anchor(it.path().getBounds2D())});
+                    patterns.add(new Object[]{f.tile(), f.tile().anchor(f.boxFor(it.path()))});
                     content.append("/Pattern cs /P").append(patterns.size()).append(" scn\n").append(path).append(fillOp);
                 } else if (isGradient(f) && f.isBanded()) {
                     content.append("q\n").append(path).append(clipOp);
-                    for (Wedge w : bandShapes(f, it.path().getBounds2D()))
+                    for (Wedge w : bandShapes(f, f.boxFor(it.path())))
                         content.append(rgb01(w.rgb())).append(" rg\n").append(pdfPath(w.path(), false)).append("f\n");
                     content.append("Q\n");
                 } else if (isGradient(f)) {
-                    shadings.add(shadingDict(f, it.path().getBounds2D(), false));
+                    shadings.add(shadingDict(f, f.boxFor(it.path()), false));
                     content.append("q\n").append(path).append(clipOp).append("/Sh").append(shadings.size()).append(" sh\nQ\n");
                 } else if (f.kind() == VectorDrawing.Fill.Kind.SOLID && f.opacity() < 1) {
                     // a lens: the fill partly transparent, through a graphics state named after its alpha
@@ -707,15 +707,15 @@ public final class Exporter {
             if (behind) sb.append(strokeOps);
             if (f.kind() != VectorDrawing.Fill.Kind.NONE) {
                 if (f.kind() == VectorDrawing.Fill.Kind.PATTERN) {
-                    epsPattern(sb, path + clipOp.substring(0, clipOp.indexOf(' ')), f.tile(), it.path().getBounds2D(), dataId);
+                    epsPattern(sb, path + clipOp.substring(0, clipOp.indexOf(' ')), f.tile(), f.boxFor(it.path()), dataId);
                 } else if (isGradient(f) && f.isBanded()) {
                     sb.append("gsave newpath\n").append(path).append(clipOp);
-                    for (Wedge w : bandShapes(f, it.path().getBounds2D()))
+                    for (Wedge w : bandShapes(f, f.boxFor(it.path())))
                         sb.append(rgb01(w.rgb())).append(" setrgbcolor\nnewpath\n").append(pdfPath(w.path(), true)).append("fill\n");
                     sb.append("grestore\n");
                 } else if (isGradient(f)) {
                     sb.append("gsave newpath\n").append(path).append(clipOp)
-                            .append(shadingDict(f, it.path().getBounds2D(), true)).append(" shfill\ngrestore\n");
+                            .append(shadingDict(f, f.boxFor(it.path()), true)).append(" shfill\ngrestore\n");
                 } else {
                     sb.append(rgb01(opaqueColour(f))).append(" setrgbcolor\nnewpath\n").append(path).append(fillOp);
                 }
