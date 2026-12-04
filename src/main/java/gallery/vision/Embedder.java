@@ -17,8 +17,11 @@ public interface Embedder extends AutoCloseable {
     /** A picture made ready for {@link #embedImages}: work the caller's own threads do while the model runs. */
     Object prepare(BufferedImage image);
 
-    /** Embeddings of pictures given as {@link #prepare} made them. */
+    /** Embeddings of pictures given as {@link #prepare} made them.  Safe to call from several threads at once. */
     float[][] embedImages(List<Object> prepared) throws Exception;
+
+    /** How many batches of pictures it can embed at the same time (one per chip it runs the picture model on). */
+    default int imageParallelism() { return 1; }
 
     /** Embeddings of texts.  May run at the same time as {@link #embedImages}: the two are separate models. */
     float[][] embedTexts(List<String> texts) throws Exception;

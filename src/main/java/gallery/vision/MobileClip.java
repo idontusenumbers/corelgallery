@@ -18,26 +18,41 @@ import java.util.List;
 /**
  * Apple's MobileCLIP-S0 on the Neural Engine ({@link VisualModel#NEURAL_ENGINE}).  Java cannot call Core ML, so a
  * small Swift helper (src/main/swift/mobileclip-helper.swift, built by Gradle on macOS and carried in the jar) runs the
- * models: one helper process for the picture model and one for the text model, so the two run at the same time.
+ * models, one process each: the picture model on the Neural Engine and again on the GPU (each batch goes to whichever
+ * is free: the same model, so the same labels within rounding), and the text model, all at the same time.
  * Pictures go as 256 px BGRA, texts as CLIP's tokens padded with zeros; each comes back as 512 numbers.
  */
 final class MobileClip implements Embedder {
     private static final String HELPER = "mobileclip-helper";
 
     private final VisualModel model;
-    private final Helper images, texts;
+    /** The picture model's helpers, free ones waiting here (Neural Engine first, then GPU). */
+    private final java.util.concurrent.BlockingQueue<Helper> images = new java.util.concurrent.LinkedBlockingQueue<>();
+    private final List<Helper> all = new java.util.ArrayList<>();
+    private final Helper texts;
+    private final int imageSize;
     private final Tokenizer tokenizer;
 
     MobileClip(VisualModel model, Path dir, Tokenizer tokenizer) throws IOException {
         this.model = model;
         this.tokenizer = tokenizer;
-        Path helper = helper(dir);
-        images = new Helper(helper, dir.resolve("mobileclip_s0_image.mlpackage"), 1);
+        Path helper = helper(dir), picture = dir.resolve("mobileclip_s0_image.mlpackage");
         try {
-            texts = new Helper(helper, dir.resolve("mobileclip_s0_text.mlpackage"), 2);
+            Helper ane = new Helper(helper, picture, "ane", 1);
+            all.add(ane);
+            imageSize = ane.size;
+            texts = new Helper(helper, dir.resolve("mobileclip_s0_text.mlpackage"), "ane", 2);
+            all.add(texts);
         } catch (IOException e) {
-            images.close();
+            close();
             throw e;
+        }
+        images.add(all.get(0));
+        try {   // the GPU as well; without it the Neural Engine carries on alone
+            Helper gpu = new Helper(helper, picture, "gpu", 1);
+            all.add(gpu);
+            images.add(gpu);
+        } catch (IOException ignored) {
         }
     }
 
@@ -66,13 +81,15 @@ final class MobileClip implements Embedder {
 
     @Override public VisualModel model() { return model; }
 
-    @Override public int imageSize() { return images.size; }
+    @Override public int imageSize() { return imageSize; }
+
+    @Override public int imageParallelism() { return images.size(); }
 
     @Override public boolean textAlongside() { return true; }
 
     /** The picture as the helper's input: BGRA bytes, row by row. */
     @Override public byte[] prepare(BufferedImage img) {
-        int s = images.size;
+        int s = imageSize;
         if (img.getWidth() != s || img.getHeight() != s) throw new IllegalArgumentException("images must be " + s + " px");
         int[] argb = img.getRGB(0, 0, s, s, null, 0, s);
         byte[] out = new byte[4 * argb.length];
@@ -86,8 +103,13 @@ final class MobileClip implements Embedder {
         return out;
     }
 
-    @Override public float[][] embedImages(List<Object> prepared) throws IOException {
-        return images.run(prepared.stream().map(p -> (byte[]) p).toList());
+    @Override public float[][] embedImages(List<Object> prepared) throws IOException, InterruptedException {
+        Helper h = images.take();   // whichever chip is free
+        try {
+            return h.run(prepared.stream().map(p -> (byte[]) p).toList());
+        } finally {
+            images.add(h);
+        }
     }
 
     @Override public float[][] embedTexts(List<String> list) throws IOException {
@@ -100,8 +122,7 @@ final class MobileClip implements Embedder {
     }
 
     @Override public void close() {
-        images.close();
-        texts.close();
+        for (Helper h : all) h.close();
     }
 
     /** One helper process with one model: requests and answers over its standard input and output. */
@@ -112,8 +133,8 @@ final class MobileClip implements Embedder {
         /** The picture side in pixels, or the tokens per text. */
         final int size;
 
-        Helper(Path helper, Path model, int kind) throws IOException {
-            process = new ProcessBuilder(helper.toString(), model.toString()).redirectError(ProcessBuilder.Redirect.INHERIT).start();
+        Helper(Path helper, Path model, String chip, int kind) throws IOException {
+            process = new ProcessBuilder(helper.toString(), model.toString(), chip).redirectError(ProcessBuilder.Redirect.INHERIT).start();
             in = new BufferedOutputStream(process.getOutputStream(), 1 << 20);
             out = new DataInputStream(new BufferedInputStream(process.getInputStream(), 1 << 20));
             int k, s;

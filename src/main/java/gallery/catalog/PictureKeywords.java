@@ -215,8 +215,9 @@ final class PictureKeywords {
 
     /**
      * The visual keywords of {@code items}: each picture's best-matching words of {@code vocabulary}, by {@code model}.
-     * Pictures are rendered and prepared for the model on half the processors, the model embeds them in batches,
-     * and scoring against the vocabulary runs beside the model's next batch.  Where the text and picture models run
+     * Pictures are rendered and prepared for the model on half the processors, the model embeds them in batches (as
+     * many at once as it has chips: {@link Embedder#imageParallelism}), and scoring against the vocabulary runs beside
+     * them on a quarter of the processors.  Where the text and picture models run
      * on different hardware ({@link Embedder#textAlongside}) the vocabulary is embedded at the same time as the first
      * pictures, scoring waiting for it; on the CPU path it comes first.  Items already in
      * {@code into} are skipped, so a scan can be resumed; {@code checkpoint} runs every few thousand pictures and at
@@ -230,7 +231,9 @@ final class PictureKeywords {
         ExecutorService side = Executors.newFixedThreadPool(2);   // the vocabulary, then scoring one batch at a time
         Future<float[][]> words = model.textAlongside() ? side.submit(() -> vocabulary(model, vocabulary, cancelled))
                 : java.util.concurrent.CompletableFuture.completedFuture(vocabulary(model, vocabulary, cancelled));
-        ExecutorService scorer = Executors.newSingleThreadExecutor();
+        // scoring against the vocabulary, on a quarter of the processors (rendering has half)
+        ExecutorService scorer = Executors.newFixedThreadPool(Math.max(1, Runtime.getRuntime().availableProcessors() / 4));
+        java.util.concurrent.Phaser scoring = new java.util.concurrent.Phaser(1);   // batches being scored, and this thread
         // render and prepare on several threads into a queue; the model takes them in batches
         record Rendered(ClipartItem item, Object prepared) {}
         BlockingQueue<Rendered> queue = new ArrayBlockingQueue<>(4 * BATCH);
@@ -257,10 +260,16 @@ final class PictureKeywords {
                     if (running.decrementAndGet() == 0) try { queue.put(last); } catch (InterruptedException ignored) { }
                 }
             });
-        int done = 0, sinceCheckpoint = 0;
+        // batches go to the model on as many threads as it has chips (MobileCLIP: Neural Engine and GPU), one each
+        int lanes = Math.max(1, model.imageParallelism());
+        ExecutorService embedders = Executors.newFixedThreadPool(lanes);
+        java.util.concurrent.Semaphore free = new java.util.concurrent.Semaphore(lanes);
+        java.util.concurrent.atomic.AtomicReference<Exception> failure = new java.util.concurrent.atomic.AtomicReference<>();
+        AtomicInteger done = new AtomicInteger();
+        int sinceCheckpoint = 0;
         List<Rendered> batch = new ArrayList<>();
         try {
-            for (boolean end = false; !end; ) {
+            for (boolean end = false; !end && failure.get() == null; ) {
                 Rendered r = queue.take();
                 end = r == last;
                 if (!end) {
@@ -268,27 +277,50 @@ final class PictureKeywords {
                     else into.put(r.item(), new String[0]);
                 }
                 if (batch.size() == BATCH || end && !batch.isEmpty()) {
-                    float[][] e = model.embedImages(batch.stream().map(Rendered::prepared).toList());
-                    List<ClipartItem> scored = batch.stream().map(Rendered::item).toList();
-                    scorer.execute(() -> {
+                    List<Rendered> b = List.copyOf(batch);
+                    batch.clear();
+                    free.acquire();
+                    embedders.execute(() -> {
                         try {
-                            float[][] w = words.get();
-                            if (w != null) for (int k = 0; k < scored.size(); k++) into.put(scored.get(k), labels(e[k], w, vocabulary));
-                        } catch (Exception ignored) {   // the vocabulary failed or was cancelled: these stay to do
+                            float[][] e = model.embedImages(b.stream().map(Rendered::prepared).toList());
+                            scoring.register();
+                            scorer.execute(() -> {
+                                try {
+                                    float[][] w = words.get();
+                                    if (w != null) for (int k = 0; k < b.size(); k++) into.put(b.get(k).item(), labels(e[k], w, vocabulary));
+                                } catch (Exception ignored) {   // the vocabulary failed or was cancelled: these stay to do
+                                } finally {
+                                    scoring.arriveAndDeregister();
+                                }
+                            });
+                            progress.update("Visual keywords", done.addAndGet(b.size()), todo.size());
+                        } catch (Exception ex) {
+                            failure.compareAndSet(null, ex);
+                        } finally {
+                            free.release();
                         }
                     });
-                    done += batch.size();
-                    sinceCheckpoint += batch.size();
-                    batch.clear();
-                    progress.update("Visual keywords", done, todo.size());
-                    if (sinceCheckpoint >= 2000) { scorer.submit(() -> {}).get(); checkpoint.run(); sinceCheckpoint = 0; }
+                    sinceCheckpoint += b.size();
+                    if (sinceCheckpoint >= 2000) {   // everything sent so far embedded and scored, then saved
+                        free.acquire(lanes);
+                        free.release(lanes);
+                        scoring.arriveAndAwaitAdvance();
+                        checkpoint.run();
+                        sinceCheckpoint = 0;
+                    }
                 }
                 if (cancelled.getAsBoolean()) break;
             }
+            free.acquire(lanes);   // the last batches
+            free.release(lanes);
+            scoring.arriveAndAwaitAdvance();
+            if (failure.get() != null) throw failure.get();
             words.get();   // a failed vocabulary is this scan's failure
         } finally {
             pool.shutdownNow();
             pool.awaitTermination(1, TimeUnit.MINUTES);
+            embedders.shutdown();
+            embedders.awaitTermination(1, TimeUnit.MINUTES);
             scorer.shutdown();
             scorer.awaitTermination(1, TimeUnit.MINUTES);
             side.shutdownNow();
@@ -313,14 +345,28 @@ final class PictureKeywords {
         return Embedder.unit(words);
     }
 
+    /**
+     * The dot product of two equally long vectors, in eight separate sums: one running sum makes every step wait for
+     * the last, eight let the processor work on several at once (scoring was the scan's bottleneck once the model ran
+     * on the Neural Engine).
+     */
+    static float dot(float[] a, float[] b) {
+        float s0 = 0, s1 = 0, s2 = 0, s3 = 0, s4 = 0, s5 = 0, s6 = 0, s7 = 0;
+        int j = 0, n = a.length;
+        for (; j + 7 < n; j += 8) {
+            s0 += a[j] * b[j]; s1 += a[j + 1] * b[j + 1]; s2 += a[j + 2] * b[j + 2]; s3 += a[j + 3] * b[j + 3];
+            s4 += a[j + 4] * b[j + 4]; s5 += a[j + 5] * b[j + 5]; s6 += a[j + 6] * b[j + 6]; s7 += a[j + 7] * b[j + 7];
+        }
+        for (; j < n; j++) s0 += a[j] * b[j];
+        return ((s0 + s1) + (s2 + s3)) + ((s4 + s5) + (s6 + s7));
+    }
+
     private static String[] labels(float[] image, float[][] words, List<String> vocabulary) {
         double[] s = new double[words.length];
         double best = -1;
         for (int i = 0; i < words.length; i++) {
-            double d = 0;
-            for (int j = 0; j < image.length; j++) d += image[j] * words[i][j];
-            s[i] = d;
-            best = Math.max(best, d);
+            s[i] = dot(image, words[i]);
+            best = Math.max(best, s[i]);
         }
         // only words within the margin of the best can be chosen: sort just those
         double cut = Math.max(FLOOR, best - MARGIN);

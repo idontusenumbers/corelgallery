@@ -548,9 +548,13 @@ them (saved in Preferences).  Scores: Corel 6/4, name 3, text 3, colour/style/vi
   into its own folder at first use, a path that fails to start giving way to the next (`Catalog.openVisualModel`):
   - NEURAL_ENGINE: Apple's MobileCLIP-S0 (Core ML packages from apple/coreml-mobileclip) through
     src/main/swift/mobileclip-helper.swift, which Gradle builds with swiftc on macOS into the jar (`MobileClip`
-    copies it out and runs two, one per model, over stdin/stdout); Apple silicon only.  Weights: Apple Machine
+    copies it out and runs three over stdin/stdout: the picture model on the Neural Engine and again on the GPU,
+    each batch to whichever is free (`Embedder.imageParallelism`), and the text model); Apple silicon only.  Weights: Apple Machine
     Learning Research Model License (non-commercial research; the model card's link to a sample-code licence is
-    dead).  Pictures 256 px BGRA, tokens padded with 0.
+    dead).  Pictures 256 px BGRA, tokens padded with 0.  Each request is handled in its own autorelease pool:
+    without one, every pixel buffer and result was kept (13 GB after two minutes of scanning, and the helper
+    slowed to a crawl, the render threads idle).  Results are read in place, not as NSNumbers: ~1,100 pictures a
+    second, memory flat at ~200 MB over 20,000.
   - GPU: CLIP ViT-B/32's picture model in half precision (Xenova's vision_model_fp16.onnx) on ONNX Runtime's WebGPU
     provider, the quantized text model on the CPU beside it.  float16 input converted by `Clip.half` (Java 17 has no
     Float.floatToFloat16; identical on a million values).
@@ -558,7 +562,10 @@ them (saved in Preferences).  Scores: Corel 6/4, name 3, text 3, colour/style/vi
   All share `Tokenizer` (CLIP's BPE, vocab.json and merges.txt).  `Embedder.textAlongside`: where the text model
   runs on other hardware than the picture model, the vocabulary is embedded while the first pictures are.
   Measured through the real scan (M4 Pro; 640 drawings, app's labelling rule, share with a label among their own
-  Corel keywords; steady drawings a second): MobileCLIP-S0 on the Neural Engine 62.5% (18.2% of labels), ~950;
+  Corel keywords; steady drawings a second): MobileCLIP-S0 on the Neural Engine 62.5% (18.2% of labels), ~1,300
+  (40,000 drawings; ~800 until scoring was the limit: one thread summing in double; `PictureKeywords.dot` sums in
+  eight floats, 800 -> 1,264, and scoring on a quarter of the cores 1,294; then the GPU helper beside the Neural
+  Engine one 1,033 -> 1,320, which gained nothing while scoring was the limit);
   CLIP on the GPU 53.3% (12.8%), ~330; CLIP on the CPU 49.8-50.9% (12%), ~250.  The model alone: MobileCLIP-S0
   1,650 pictures a second on the Neural Engine, S2 630 (70.2% top 6), B 257; CLIP fp16 401 on the GPU.  More render
   threads than half the cores gain nothing on any path.  Pictures drawn on white.  Vocabulary: Corel's keywords given to 10+ files; each word is
