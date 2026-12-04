@@ -13,7 +13,7 @@ public record ClipartItem(String sourceId, String path, long size) implements Se
 
     /** GIFs are kept out of the main index: the discs carry ~830,000 web-graphic button/bullet variants. */
     public static final Set<String> RASTER = Set.of("bmp", "png", "jpg", "jpeg", "tif", "tiff");
-    /** Corel .WI photos: decoded by running swi32.dll from the user's disc 1 (see WiDecoder). */
+    /** Corel .WI photos: Corel's own wavelet format (see WiDecoder). */
     public static final Set<String> PROPRIETARY = Set.of("wi");
 
     public static boolean isClipart(String path) {

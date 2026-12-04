@@ -111,11 +111,11 @@ public final class FeatureIndex {
                     examples.get(f).isEmpty() ? "none on the discs" : "`" + String.join("`<br>`", examples.get(f)) + "`");
         // other formats
         Map<String, List<String>> other = new LinkedHashMap<>();
-        other.put(".WI photo (via swi32.dll in the x86 interpreter) | Done", new ArrayList<>());
+        other.put(".WI photo (Java port of swi32.dll; the DLL in the x86 interpreter for anything else) | Done", new ArrayList<>());
         other.put("TIFF / BMP bitmap | Done", new ArrayList<>());
         other.put("JPEG photo | Done", new ArrayList<>());
         for (ClipartItem it : cat.search("", Catalog.Filter.ALL)) {
-            String key = switch (it.ext()) { case "wi" -> ".WI photo (via swi32.dll in the x86 interpreter) | Done"; case "tif", "bmp" -> "TIFF / BMP bitmap | Done"; case "jpg" -> "JPEG photo | Done"; default -> null; };
+            String key = switch (it.ext()) { case "wi" -> ".WI photo (Java port of swi32.dll; the DLL in the x86 interpreter for anything else) | Done"; case "tif", "bmp" -> "TIFF / BMP bitmap | Done"; case "jpg" -> "JPEG photo | Done"; default -> null; };
             if (key != null && other.get(key).size() < per && other.get(key).stream().noneMatch(e -> e.substring(0, e.lastIndexOf('/')).equals(
                     (it.sourceName().replace(".iso", "") + ":" + it.path()).substring(0, (it.sourceName().replace(".iso", "") + ":" + it.path()).lastIndexOf('/')))))
                 other.get(key).add(it.sourceName().replace(".iso", "") + ":" + it.path());

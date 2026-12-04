@@ -740,8 +740,7 @@ public final class Catalog {
                     cached == null ? Map.of() : stillValid(cached)));
             putWords(Map.of(KeywordSource.VISUAL, into));
         }
-        // drawings first, then ordinary bitmaps, then .wi photos (each decoded by the emulated swi32.dll: much
-        // slower), so most of the library is covered early
+        // drawings first, then ordinary bitmaps, then .wi photos, so the varied part of the library is covered early
         List<ClipartItem> items = indexItems(it -> true);
         items.sort(Comparator.comparingInt(it -> it.isVector() ? 0 : it.ext().equals("wi") ? 2 : 1));
         PictureKeywords.visual(this, items, ci.commonWords(PictureKeywords.VISUAL_MIN_FILES), model, into, progress, cancelled,

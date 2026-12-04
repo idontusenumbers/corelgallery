@@ -18,7 +18,7 @@ public final class DrawingLoader {
 
     public static Drawing load(Catalog catalog, ClipartItem item) throws Exception {
         byte[] data = catalog.read(item);
-        if (item.ext().equals("wi")) return bitmap(WiDecoder.decode(data, catalog.wiCodec()));
+        if (item.ext().equals("wi")) return bitmap(WiDecoder.decode(data, catalog::wiCodec));
         return load(item.ext(), data);
     }
 
@@ -38,7 +38,9 @@ public final class DrawingLoader {
                     }
                 }
             case "wi":
-                throw new IOException("Corel .WI photos need the catalog (they are decoded by swi32.dll from disc 1)");
+                return bitmap(WiDecoder.decode(data, () -> {
+                    throw new IOException("This .WI photo needs Corel's swi32.dll, which comes from the catalog's disc 1");
+                }));
             case "gif":
                 try {
                     return GifReader.read(data);

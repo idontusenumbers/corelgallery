@@ -29,6 +29,8 @@ Last updated 2026-11-17. Development notes: design decisions, measurements and k
   - `DiscInventory <iso folder>`: file types on the discs, incl. skipped folders; looks for reference vector files.
   - `ThumbnailCheck [files|all] [seed]`: compact thumbnail art vs the full decoder, pixel for pixel, plus memory per
     drawing; on every processor.  `./gradlew thumbnailCheckAll` checks every CCX file.
+  - `WiCheck [photos|all]`: the Java .WI decoder vs swi32.dll in the emulator, pixel for pixel, on every processor.
+    `./gradlew wiCheckAll` checks every photo.
   - `PreviewCheck [files|all] [sheet files] [seed]`: each CCX file's embedded preview vs our render at 96 px; scores
     shape (inked pixels with no ink at or next to the same place in the other image) and colour (mean difference after
     a 3x3 blur); writes ~/.corelgallery/preview-check.tsv (worst shape first) and a contact sheet preview-check.png.
@@ -86,7 +88,7 @@ Last updated 2026-11-17. Development notes: design decisions, measurements and k
 - Reads the 14 ISOs directly (ISO9660/Joliet). 216,625 clipart/photo files in the main index (~152.8K ccx, ~60.2K wi,
   ~3.5K jpg) + 829,032 GIFs in the separate web-art store. Full scan ~7 s. Box claims 1M items = 216.6K + 829K GIFs.
 - Corel's own keyword DB (Gallery/Programs/SEARCH.LST + SEARCH.IDX on disc 1): 133,257 files, 21,775 keywords.
-- Own CCX decoder, exports SVG / PDF / EPS / AI / WMF / PNG / original file. .WI photos decode via the Java x86 interpreter.
+- Own CCX decoder, exports SVG / PDF / EPS / AI / WMF / PNG / original file. .WI photos decode with a Java port of Corel's swi32.dll (the DLL itself, emulated, as fallback).
 - GUI layout: top bar = search field, type filter, **"Only in selected category"** checkbox (off = search everything),
   Search in. Menus: Catalog (Add Discs…, Rebuild Indexes…, Disc Report…, Pause/Resume Visual Keywords, Reset Visual Keywords…), View (Hide
   Duplicates (N), CMYK Colours). Left column: category tree (leaf nodes use the folder icon too)
@@ -185,7 +187,7 @@ exported; Approximated = drawn, but not as CorelDRAW does; Not done = missing fr
 
 | Other formats | Status | Examples |
 |---|---|---|
-| .WI photo (via swi32.dll in the x86 interpreter) | Done | `GALLERY1M04:Photos/103000/103000.wi`<br>`GALLERY1M04:Photos/104000/104000.wi`<br>`GALLERY1M04:Photos/105000/105000.wi`<br>`GALLERY1M04:Photos/106000/106000.wi`<br>`GALLERY1M04:Photos/107000/107000.wi` |
+| .WI photo (Java port of swi32.dll; the DLL in the x86 interpreter for anything else) | Done | `GALLERY1M04:Photos/103000/103000.wi`<br>`GALLERY1M04:Photos/104000/104000.wi`<br>`GALLERY1M04:Photos/105000/105000.wi`<br>`GALLERY1M04:Photos/106000/106000.wi`<br>`GALLERY1M04:Photos/107000/107000.wi` |
 | TIFF / BMP bitmap | Done | `GALLERY1M01:Frames/F_matts/FORMM000.TIF`<br>`GALLERY1M01:Frames/Formal/FORML002.TIF`<br>`GALLERY1M01:Frames/Fun/FUNF0002.TIF`<br>`GALLERY1M01:IMGLISTS/3PENGUIN.BMP`<br>`GALLERY1M01:Objects/Computer/CD.TIF` |
 | JPEG photo | Done | `GALLERY1M02:DIGAD/ANIMSCAP.JPG`<br>`GALLERY1M03:WEBART/BACKGRDS/TILES/ANIMALS/BEAR1.JPG`<br>`GALLERY1M03:WEBART/BACKGRDS/TILES/DESIGN/ARCHBLU.JPG`<br>`GALLERY1M03:WEBART/BACKGRDS/TILES/FOOD/APPLES.JPG`<br>`GALLERY1M03:WEBART/BACKGRDS/TILES/MARBLE/AMBROSIL.JPG` |
 | Animated GIF web art | Done (plays in preview and Quick Look) | `GALLERY1M03:WEBART/ANIMATED/ARROWS/ACCENT27.GIF`<br>`GALLERY1M03:WEBART/ANIMATED/ARROWS/ACCENT28.GIF`<br>`GALLERY1M03:WEBART/ANIMATED/ARROWS/ARROW.GIF`<br>`GALLERY1M03:WEBART/ANIMATED/ARROWS/ARROW01A.GIF`<br>`GALLERY1M03:WEBART/ANIMATED/ARROWS/ARROW01B.GIF` |
@@ -422,12 +424,32 @@ files): mirrored 22.0 vs as-linear 22.9 vs other sweeps 23.2-23.6 — the weakes
 pixel, 1,024-entry colour table). Exports: conical has no equivalent in SVG/PDF/EPS, so it is written as wedges (one per
 8-bit colour step, each over the last, clipped to the shape); WMF the same. Linear/radial stay true gradients.
 
-## .WI photos — via Java x86 interpreter
-`57 49 04 01` header + wavelet bitstream; decoder is `Gallery/Programs/swi32.dll` (disc 1), run by `X86Vm` (~700 lines,
-41 integer mnemonics, KERNEL32 stubs) through `WiDecoder`. DLL is read from disc 1 at run time
-(`Catalog.wiCodec()`: -Dgallery.swi32, ~/.corelgallery/swi32.dll, else scan sources); NOT bundled. Pixel-identical to a
-Python/unicorn oracle on 9 samples; ~0.4–0.6 s per photo. Output RGB top-down, stride rounded to 4 (all samples 384x256, so
-odd widths untested). A pure algorithm port stays optional.
+## .WI photos — Java port of swi32.dll (the DLL in X86Vm as fallback)
+Decoder: `WiNative`, a port of `Gallery/Programs/swi32.dll` (disc 1) for the one parameter set every photo on the discs
+uses (census of all 60,195: "WI" v4, 3 channels, depth 8, [134]=2, coder [108]=2 / [104]=1, no unary counts; 384x256
+or 256x384). ~5 ms per photo against ~405 ms emulated; `./gradlew wiCheckAll` (2026-12-03): all 60,195 photos pixel-identical
+to the DLL, 0 declined, 29 min on 14 threads (nearly all of it the emulator). Ported from the disassembly and a Ghidra decompile, each stage
+checked against the DLL's own function run in `X86Vm` on the same input; `./gradlew wiCheckAll` compares whole photos.
+Anything else (other parameters, or anything the port throws on) goes to the DLL through `X86Vm` (~700 lines, 41
+integer mnemonics, KERNEL32 stubs); the DLL is read only then (`Catalog.wiCodec()`: -Dgallery.swi32,
+~/.corelgallery/swi32.dll, else scan sources); NOT bundled.
+Format (all bit fields MSB first):
+- Header: "WI", u8 version, u16 height, u16 width, u5 depth, bit 3 channels, bit ? u8 : u16 quantiser Q, u2, u2 [108]
+  (significance coder), u2 [104] (value coder), three unary counts, bit; v3+: bit, if 0 a 3-byte colour; v4+: u8; two
+  optional blocks (bit, u16 n, n bytes); byte align.
+- Levels L = floor(log2(min(h, w) - 2)) - 2 (5). Level l covers Hn = (h + 2^(l+1) - 2) >> l rows (Wn likewise);
+  its low half Hh = (Hn + 2) >> 1. Bands: 0 rows [0,Hh) cols [Wh,Wn); 1 rows [Hh,Hn) cols [0,Wh); 2 both high.
+- Low band per channel (luma, two colour differences): u5 n, u(n) offset, then each value v = u(n) - offset,
+  stored as (2v ± 1)·32Q, 0 as 32Q for luma; then converted to RGB (R = Y + U + 5V/8, G = Y - 5V/8 - U/4,
+  B = Y + 7V/4 - U, C division).
+- Each finer level: every plane expanded by bilinear prediction (DLL's rounding); bit, or bits 0 1 = luma only, 0 0 =
+  nothing. Per channel a fresh adaptive Huffman (FGK, 256 symbols + escape with 8 raw bits; 255+ chains a further
+  value), per band a bit then a quadtree over the band: 15 codes say which quadrants follow (in a fixed order), leaves
+  of 2x2 with a 4-bit mask code, else one bit per coefficient (the last implied). Each coefficient: sign bit, value
+  (v + 1)·Q + Q/2, added as the wavelet's stencil (low 1 2 1, high -1 -2 6 -2 -1, x2 for bands 0 and 1; taps over
+  the edges dropped, with the DLL's quirks at even sizes) to all three planes in the channel's colour mix
+  (luma 1,1,1; U 2, -1/2, -2; V 5/4, -5/4, 7/2).
+- Bytes: (v + 16) >> 5 clamped to 0..255; output RGB top-down.
 
 ## Colour models
 'rclr': u16 n, then per colour u8 model, u8 palette, values. Models on the discs (20,000-file census): 5 RGB (3 bytes,
@@ -583,8 +605,9 @@ them (saved in Preferences).  Scores: Corel 6/4, name 3, text 3, colour/style/vi
   these steps.  Labels are not repeatable run to run (34% identical sets, 84% the same top label): the quantized
   model scales each batch as a whole, and which drawings share a batch depends on the render threads.
   Earlier figures: drawings about 135 a second, .wi photos about 24 (the x86 emulator: its stub lookup ran
-  a HashMap on every instruction, now only in the stub range: 19 -> 24, pixel-identical), so the whole library takes
-  about an hour; the vocabulary takes about 15 s.  CLIP alone does 209 pictures a second on the CPU (quantized
+  a HashMap on every instruction, now only in the stub range: 19 -> 24, pixel-identical), so the whole library took
+  about an hour.  Since photos decode in Java (~5 ms), the model sets the pace: MobileCLIP-S0 on the Neural Engine +
+  GPU, 3,000 of each (2026-12-03): drawings 332 a second, photos 334, so the whole library about 11 minutes; the vocabulary takes about 15 s.  CLIP alone does 209 pictures a second on the CPU (quantized
   model).  Core ML (the Neural Engine and GPU) does not help: ONNX Runtime hands it only 79-204 of the model's 1,101
   operations in some 50 pieces, so it ran at 46-169 a second; the full-precision export (350 MB) 124-159, half
   precision 46-81.  More render threads than half the cores gain nothing.  Saved

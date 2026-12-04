@@ -4,9 +4,9 @@ import java.awt.image.BufferedImage;
 import java.io.IOException;
 
 /**
- * Decodes Corel .WI photographs.  The codec is a proprietary wavelet scheme whose only
- * implementation is swi32.dll on the Corel Gallery disc; this class runs that DLL's decoder
- * inside {@link X86Vm}, so no Windows, native code or conversion step is needed.
+ * Decodes Corel .WI photographs.  The codec is a proprietary wavelet scheme whose only implementation is swi32.dll on
+ * the Corel Gallery disc.  Every photo on the discs is decoded by {@link WiNative}, a Java port of that decoder (about
+ * 40 times faster); any other .WI file goes to the DLL itself, run inside {@link X86Vm}.
  */
 public final class WiDecoder {
     private WiDecoder() {}
@@ -15,7 +15,30 @@ public final class WiDecoder {
         return d != null && d.length > 8 && d[0] == 'W' && d[1] == 'I';
     }
 
-    public static BufferedImage decode(byte[] wi, byte[] swi32) throws IOException {
+    /** Where the DLL comes from, asked only for a file the Java decoder does not take. */
+    public interface Codec {
+        byte[] get() throws IOException;
+    }
+
+    public static BufferedImage decode(byte[] wi, Codec swi32) throws IOException {
+        BufferedImage img = decodeNative(wi);
+        return img != null ? img : decodeEmulated(wi, swi32.get());
+    }
+
+    /** The Java decoder's picture, or null when the file is outside the parameter set it covers. */
+    public static BufferedImage decodeNative(byte[] wi) throws IOException {
+        if (!looksLikeWi(wi)) throw new IOException("not a Corel WI file");
+        try {
+            return WiNative.decode(wi);
+        } catch (WiNative.Unsupported e) {
+            return null;
+        } catch (RuntimeException e) {
+            return null;   // whatever the Java decoder trips on, the DLL gets its turn
+        }
+    }
+
+    /** The picture from swi32.dll itself, run in the emulator. */
+    public static BufferedImage decodeEmulated(byte[] wi, byte[] swi32) throws IOException {
         if (!looksLikeWi(wi)) throw new IOException("not a Corel WI file");
         int heap = 64 << 20;
         for (int attempt = 0; ; attempt++) {

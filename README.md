@@ -22,18 +22,19 @@ Java 17+ / Swing. One dependency, ONNX Runtime (MIT), for the optional visual ke
    - **A GPU that ONNX Runtime can use (WebGPU):** OpenAI's CLIP ViT-B/32 in half precision on the GPU (about 243 MB, `~/.corelgallery/clip-vit-b32-fp16`), about 330 drawings a second.
    - **Otherwise:** CLIP ViT-B/32 quantized on the processor (about 155 MB, `~/.corelgallery/clip`), about 250 drawings a second.
 
-   A path that fails to start gives way to the next. Labels from different models differ, so changing model rescans. The `.wi` photos take longest whatever the model (about 24 a second, decoded by an x86 emulator), so the whole library takes about 45 minutes to an hour. **Catalog > Pause Visual Keywords** stops it, and it stays paused across restarts until **Resume Visual Keywords**; it carries on from where it stopped. **Catalog > Reset Visual Keywords…** forgets them all and starts the scan again from the beginning. When a change to the app draws a picture differently, that picture's visual keywords are dropped at the next start and the scan redoes only those. The details panel lists each kind of keyword an item has.
+   A path that fails to start gives way to the next. Labels from different models differ, so changing model rescans. The whole library takes about ten minutes on the Neural Engine (about 330 pictures a second, drawings and photos alike). **Catalog > Pause Visual Keywords** stops it, and it stays paused across restarts until **Resume Visual Keywords**; it carries on from where it stopped. **Catalog > Reset Visual Keywords…** forgets them all and starts the scan again from the beginning. When a change to the app draws a picture differently, that picture's visual keywords are dropped at the next start and the scan redoes only those. The details panel lists each kind of keyword an item has.
 3. Select a thumbnail, pick SVG / PDF / EPS / Adobe Illustrator / WMF / PNG / original, **Export…**. You can also drag a thumbnail into Finder.
 
 Supported: .ccx/.cmx vectors (own decoder, including text and bitmaps embedded in them), BMP/PNG/JPG/TIFF, and Corel .WI photos. Not yet: .cdr/.wmf/.emf.
 
 **Text in clipart** (about 1,700 files, mostly maps, cards and menus) is drawn with the fonts it names: the Bitstream fonts come from the TrueType files on your discs (indexed once and cached in `~/.corelgallery/fonts.ser`, never bundled), Windows fonts such as Times New Roman or Arial from your system, with a generic serif or sans-serif when neither has the font. Exports contain the text as outlines, so they need no fonts but the text is not editable as text.
 
-**.WI photos.** The WI codec is proprietary; its only implementation is `Gallery/Programs/swi32.dll` on disc 1.
-`X86Vm` is a small pure-Java 32-bit x86 interpreter that runs that DLL's decoder, so no Windows or native code is needed.
-The DLL is read from your own disc 1 (cached as `~/.corelgallery/swi32.dll`) and is never bundled. Add disc 1 as a source,
-or point to a copy with `-Dgallery.swi32=/path/swi32.dll`. Decoding takes about half a second per photo; thumbnails are cached.
-Output was verified pixel-identical to the DLL running natively-emulated on 10 sample photos.
+**.WI photos.** The WI codec is proprietary (a Summus wavelet format); its only implementation is `Gallery/Programs/swi32.dll` on disc 1.
+`WiNative` is a Java port of that DLL's decoder for the one set of parameters all of Corel's photos use. It takes about 5 ms per photo (80 times faster than
+emulating the DLL), and `./gradlew wiCheckAll` checks it pixel for pixel against the DLL on every photo on the discs (all 60,195 identical). Any other .WI file
+goes to the DLL itself: `X86Vm` is a small pure-Java 32-bit x86 interpreter that runs its decoder (about 0.4 s per photo), so
+no Windows or native code is needed. The DLL is read from your own disc 1 only when such a file turns up (cached as
+`~/.corelgallery/swi32.dll`, or point to a copy with `-Dgallery.swi32=/path/swi32.dll`) and is never bundled.
 
 ## Using it
 - **Tree** (left) has two roots. **Categories**: folders merged across all discs, with counts for the current type filter. Click one to browse it; the search box narrows within it. The **Only in selected category** checkbox (top bar) controls this: checked = search just that folder and its sub-folders, unchecked = search everything. Clicking a folder turns it back on. While you type a search, the tree shows only folders that contain matches (counts are match counts) and expands them; clear the search to get the full tree back. Selecting an item in the grid expands the tree and highlights the folder it lives in (this doesn't change the search scope). **Keywords**: every Corel keyword and visual keyword of the items shown, in folders by first letter, with how many items have each. Spellings of one keyword are merged (case, trailing punctuation, possessives, plurals: "baby", "baby's" and "babies"); plurals the rules get wrong are listed in `src/main/resources/gallery/catalog/keyword-singulars.tsv`. Click one to show just those items (with the search, if any).
@@ -73,11 +74,12 @@ Vector formats are available for vector clipart (CCX) only; photos and bitmaps c
 
 Each tool's class comment explains its arguments; STATUS.md lists them.
 
-Two checks guard changes to the decoder, renderer and exporters; they use every processor:
+These checks guard changes to the decoders, renderer and exporters; they use every processor:
 
     ./gradlew regressionRecord      # before a change: checksums of every output for 3,000 files (-Pfiles=all for all)
     ./gradlew regressionCheck       # after it: lists every file and output (render, thumbnail, SVG, PDF, EPS, WMF) that changed
     ./gradlew thumbnailCheckAll     # every CCX file's thumbnail must draw exactly what the full decoder draws
+    ./gradlew wiCheckAll            # every .WI photo: the Java decoder against swi32.dll, pixel for pixel
 
 To find drawings that may decode wrongly, `./gradlew previewCheckAll` compares every CCX file with the 96 px preview CorelDRAW stored in it and ranks the files that differ most, by shape (ink where the other has none) and by colour. The ranking goes to `~/.corelgallery/preview-check.tsv` and a contact sheet of the worst files (Corel's preview beside ours) to `preview-check.png`. Many of Corel's previews are themselves stale or wrong, and they drop thin lines, so treat the list as files to look at, not failures. Differences already explained are listed in `src/tools/resources/gallery/tools/preview-differences.tsv`, and line art is recognised by its style keyword; both are set aside so new problems come first.
 

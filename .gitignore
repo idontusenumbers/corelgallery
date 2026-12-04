@@ -14,3 +14,5 @@ bin/
 
 # Corel's own exports of disc clipart, kept locally as references (Corel's artwork: not published)
 reference/*/
+
+.claude/settings.local.json

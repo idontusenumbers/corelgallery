@@ -76,6 +76,11 @@ tasks.register<JavaExec>("previewCheckAll") {
     toolTask("PreviewCheck", "all")
 }
 
+tasks.register<JavaExec>("wiCheckAll") {
+    description = "Decodes every .WI photo with the Java decoder and with swi32.dll (emulated) and compares them pixel for pixel"
+    toolTask("WiCheck", "all")
+}
+
 tasks.register<JavaExec>("regressionRecord") {
     description = "Records checksums of every output (render, thumbnail, SVG, PDF, EPS, WMF) as the regression baseline; -Pfiles=all|N"
     toolTask("RegressionCheck", "record", providers.gradleProperty("files").getOrElse("3000"))
