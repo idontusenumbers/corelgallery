@@ -14,6 +14,23 @@ dependencies {
     implementation("com.microsoft.onnxruntime:onnxruntime:1.32.0")
 }
 
+// The Neural Engine path for visual keywords runs Apple's MobileCLIP through a small Swift helper
+// (src/main/swift), built here on macOS with Apple's swiftc and carried in the jar. Without it (other systems, no
+// Xcode tools) the app takes the GPU or CPU path instead. Its models are downloaded at runtime, never bundled.
+val swiftHelperOut = layout.buildDirectory.dir("generated/swift")
+val canBuildSwift = System.getProperty("os.name").startsWith("Mac") && File("/usr/bin/swiftc").exists()
+val mobileClipHelper = tasks.register<Exec>("mobileClipHelper") {
+    val source = layout.projectDirectory.file("src/main/swift/mobileclip-helper.swift")
+    val binary = swiftHelperOut.get().file("gallery/vision/mobileclip-helper").asFile
+    val enabled = canBuildSwift   // locals only: the configuration cache cannot keep script references
+    inputs.file(source)
+    outputs.file(binary)
+    onlyIf { enabled }
+    doFirst { binary.parentFile.mkdirs() }
+    commandLine("/usr/bin/swiftc", "-O", "-o", binary.path, source.asFile.path)
+}
+sourceSets.main { resources.srcDir(files(swiftHelperOut).builtBy(mobileClipHelper)) }
+
 java {
     // runs on any JDK 17+
     sourceCompatibility = JavaVersion.VERSION_17

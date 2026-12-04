@@ -126,7 +126,7 @@ public final class GalleryFrame extends JFrame {
         catMenu.add(reportItem);
         catMenu.addSeparator();
         visualItem.addActionListener(e -> toggleVisualKeywords());
-        visualItem.setToolTipText("Finds what each picture shows with the CLIP model, as extra keywords (Search In: Visual); runs in the background");
+        visualItem.setToolTipText("Finds what each picture shows with an image model (on the Neural Engine, GPU or CPU, whichever this computer has), as extra keywords (Search In: Visual); runs in the background");
         visualItem.setEnabled(false);
         catMenu.add(visualItem);
         JMenuItem resetVisual = new JMenuItem("Reset Visual Keywords…");
@@ -413,7 +413,7 @@ public final class GalleryFrame extends JFrame {
 
     /**
      * The visual keyword scan, in the background from startup (after the text, colour and style pass): downloads the
-     * CLIP model the first time (about 155 MB), then does every picture not done yet, about an hour for the whole
+     * visual model the first time (see VisualModel), then does every picture not done yet, about an hour for the whole
      * library.  Resumable: a paused or interrupted scan carries on from where it was.
      */
     private void startVisualKeywords() {
@@ -430,8 +430,6 @@ public final class GalleryFrame extends JFrame {
         live.start();
         new SwingWorker<Void, Void>() {
             protected Void doInBackground() throws Exception {
-                if (!catalog.hasVisualModel())
-                    catalog.downloadVisualModel(b -> bar.update("Downloading CLIP model (MB)", (int) (b >> 20), 155));
                 catalog.computeVisualKeywords(bar, cancel::get);
                 return null;
             }
@@ -574,7 +572,7 @@ public final class GalleryFrame extends JFrame {
 
     /** A keyword from Corel's index only: an outline tag in the text colour. */
     private static final Icon TAG_ICON = new KeywordIcon(false);
-    /** A keyword some picture has as a visual keyword (found by CLIP): an eye, in an accent blue. */
+    /** A keyword some picture has as a visual keyword (found by the visual model): an eye, in an accent blue. */
     private static final Icon EYE_ICON = new KeywordIcon(true);
 
     /**
@@ -954,7 +952,7 @@ public final class GalleryFrame extends JFrame {
             if (twins.size() > 4) t.append(" … +").append(twins.size() - 4);
             rows.add(new String[]{hidingDupes() ? "Copies (hidden)" : "Copies", t.toString()});
         }
-        // Corel's keywords and CLIP's are both keywords, from different places: rows of their own, then the rest
+        // Corel's keywords and the visual model's are both keywords, from different places: rows of their own, then the rest
         Map<Catalog.KeywordSource, List<String>> pw = catalog.pictureKeywordsOf(it);
         List<String> kw = catalog.keywordsOf(it);
         if (!kw.isEmpty()) rows.add(new String[]{"Corel keywords", String.join(", ", kw)});

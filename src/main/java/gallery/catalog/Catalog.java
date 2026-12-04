@@ -605,8 +605,16 @@ public final class Catalog {
         return v;
     }
 
-    /** The visual cache's signature: the discs, and how its keywords were worked out. */
-    private String visualSignature() { return dupSignature() + "#visual" + PictureKeywords.VISUAL_METHOD; }
+    /** The visual cache's signature: the discs, and how and by which model its keywords were worked out. */
+    private String visualSignature() { return dupSignature() + "#visual" + PictureKeywords.VISUAL_METHOD + "#" + visualModel().folder; }
+
+    private volatile gallery.vision.VisualModel visualModel;
+
+    /** The path visual keywords take on this computer: the best it supports, or a fallback after a failed start. */
+    public gallery.vision.VisualModel visualModel() {
+        if (visualModel == null) visualModel = gallery.vision.VisualModel.best();
+        return visualModel;
+    }
 
     /** The visual cache for {@code words}: with the fingerprints of the renders they were made from. */
     private PictureKeywords.Store visualStore(Map<ClipartItem, String[]> words) {
@@ -685,14 +693,23 @@ public final class Catalog {
         try { Files.deleteIfExists(home.resolve("visual.ser")); } catch (IOException ignored) { }
     }
 
-    /** Where the CLIP model is kept (downloaded on request, never bundled). */
-    public Path visualModelDir() { return home.resolve("clip"); }
-
-    public boolean hasVisualModel() { return gallery.vision.Clip.available(visualModelDir()); }
-
-    /** Downloads the CLIP model (about 155 MB); {@code bytes} hears the running total. */
-    public void downloadVisualModel(java.util.function.LongConsumer bytes) throws IOException {
-        gallery.vision.Clip.download(visualModelDir(), bytes);
+    /**
+     * The visual keyword model, downloaded the first time (never bundled) and opened.  A path that fails to start
+     * (no usable GPU, a helper that will not run) gives way to the next, which is then used from now on.
+     */
+    private gallery.vision.Embedder openVisualModel(Progress progress) throws Exception {
+        for (gallery.vision.VisualModel m = visualModel(); ; ) {
+            Path dir = home.resolve(m.folder);
+            try {
+                gallery.vision.VisualModel model = m;
+                if (!m.available(dir)) m.download(dir, b -> progress.update("Downloading " + model.label + " (MB)", (int) (b >> 20), model.megabytes));
+                return m.open(dir);
+            } catch (Exception e) {
+                m = m.fallback();
+                if (m == null) throw e;
+                visualModel = m;
+            }
+        }
     }
 
     /** How many items have visual keywords, and how many could. */
@@ -702,13 +719,20 @@ public final class Catalog {
     }
 
     /**
-     * Works out what CLIP sees in every picture (vectors and photos, not web art): its best-matching Corel keywords
-     * (those given to at least 3 files).  Resumes where an earlier, cancelled scan stopped; saves as it goes.
-     * Needs the model ({@link #hasVisualModel}).  Blocking; stops early when {@code cancelled} says so.
+     * Works out what the visual model ({@link #visualModel}) sees in every picture (vectors and photos, not web art):
+     * its best-matching Corel keywords.  Downloads the model the first time.  Resumes where an earlier, cancelled scan
+     * stopped; saves as it goes.  Blocking; stops early when {@code cancelled} says so.
      */
     public void computeVisualKeywords(Progress progress, java.util.function.BooleanSupplier cancelled) throws Exception {
         CorelIndex ci = corel;
         if (ci == null) throw new IOException("Visual keywords use Corel's keyword list, from disc 1: add it first");
+        try (gallery.vision.Embedder model = openVisualModel(progress)) {
+            computeVisualKeywords(ci, model, progress, cancelled);
+        }
+    }
+
+    private void computeVisualKeywords(CorelIndex ci, gallery.vision.Embedder model, Progress progress, java.util.function.BooleanSupplier cancelled)
+            throws Exception {
         Map<ClipartItem, String[]> into;
         synchronized (this) {
             PictureKeywords.Store cached = pictureWords.containsKey(KeywordSource.VISUAL) ? null : cachedStore("visual.ser", visualSignature());
@@ -716,11 +740,11 @@ public final class Catalog {
                     cached == null ? Map.of() : stillValid(cached)));
             putWords(Map.of(KeywordSource.VISUAL, into));
         }
-        // drawings first (about 15 a second), then ordinary bitmaps, then .wi photos (each decoded by the emulated
-        // swi32.dll: much slower), so most of the library is covered early
+        // drawings first, then ordinary bitmaps, then .wi photos (each decoded by the emulated swi32.dll: much
+        // slower), so most of the library is covered early
         List<ClipartItem> items = indexItems(it -> true);
         items.sort(Comparator.comparingInt(it -> it.isVector() ? 0 : it.ext().equals("wi") ? 2 : 1));
-        PictureKeywords.visual(this, items, ci.commonWords(PictureKeywords.VISUAL_MIN_FILES), visualModelDir(), into, progress, cancelled,
+        PictureKeywords.visual(this, items, ci.commonWords(PictureKeywords.VISUAL_MIN_FILES), model, into, progress, cancelled,
                 () -> writeCache("visual.ser", visualStore(into)));
     }
 

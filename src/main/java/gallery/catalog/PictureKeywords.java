@@ -3,7 +3,7 @@ package gallery.catalog;
 import gallery.codec.CcxDecoder;
 import gallery.drawing.Drawing;
 import gallery.drawing.VectorDrawing;
-import gallery.vision.Clip;
+import gallery.vision.Embedder;
 
 import java.awt.Color;
 import java.awt.Graphics2D;
@@ -22,6 +22,7 @@ import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Future;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -213,91 +214,103 @@ final class PictureKeywords {
     private static final double MARGIN = 0.03, FLOOR = 0.2;
 
     /**
-     * What CLIP sees in each of {@code items}: its best-matching words of {@code vocabulary} (up to {@value #LABELS},
-     * those within {@value #MARGIN} of the best match and at least {@value #FLOOR}), added to {@code into}.  Items
-     * already in {@code into} are skipped, so a scan can be resumed; {@code checkpoint} runs every few thousand images
-     * and at the end, and the scan stops early when {@code cancelled} says so.
+     * The visual keywords of {@code items}: each picture's best-matching words of {@code vocabulary}, by {@code model}.
+     * Pictures are rendered and prepared for the model on half the processors, the model embeds them in batches,
+     * and scoring against the vocabulary runs beside the model's next batch.  Where the text and picture models run
+     * on different hardware ({@link Embedder#textAlongside}) the vocabulary is embedded at the same time as the first
+     * pictures, scoring waiting for it; on the CPU path it comes first.  Items already in
+     * {@code into} are skipped, so a scan can be resumed; {@code checkpoint} runs every few thousand pictures and at
+     * the end, and the scan stops early when {@code cancelled} says so.
      */
-    static void visual(Catalog cat, List<ClipartItem> items, List<String> vocabulary, Path modelDir, Map<ClipartItem, String[]> into,
+    static void visual(Catalog cat, List<ClipartItem> items, List<String> vocabulary, Embedder model, Map<ClipartItem, String[]> into,
                        Catalog.Progress progress, BooleanSupplier cancelled, Runnable checkpoint) throws Exception {
         List<ClipartItem> todo = new ArrayList<>();
         for (ClipartItem it : items) if (!into.containsKey(it)) todo.add(it);
-        try (Clip clip = new Clip(modelDir)) {
-            progress.update("Preparing visual keywords", 0, vocabulary.size());
-            float[][] words = new float[vocabulary.size()][];
-            for (int i = 0; i < vocabulary.size(); i += 256) {
-                List<String> batch = vocabulary.subList(i, Math.min(vocabulary.size(), i + 256));
-                for (String template : PROMPTS) {   // each word as the mean of its prompts, then back to unit length
-                    float[][] e = clip.embedTexts(batch.stream().map(w -> template.formatted(w)).toList());
-                    for (int k = 0; k < e.length; k++) {
-                        if (words[i + k] == null) words[i + k] = new float[e[k].length];
-                        for (int c = 0; c < e[k].length; c++) words[i + k][c] += e[k][c];
-                    }
-                }
-                for (int k = i; k < i + batch.size(); k++) {
-                    double sq = 0;
-                    for (float x : words[k]) sq += x * x;
-                    float scale = (float) (1 / Math.sqrt(sq));
-                    for (int c = 0; c < words[k].length; c++) words[k][c] *= scale;
-                }
-                progress.update("Preparing visual keywords", Math.min(vocabulary.size(), i + 256), vocabulary.size());
-                if (cancelled.getAsBoolean()) return;
-            }
-            // render on several threads into a queue; the model takes them in batches (and uses every processor itself)
-            record Rendered(ClipartItem item, BufferedImage image) {}
-            BlockingQueue<Rendered> queue = new ArrayBlockingQueue<>(4 * BATCH);
-            Rendered last = new Rendered(null, null);
-            AtomicInteger next = new AtomicInteger();
-            int renderers = Math.max(1, Runtime.getRuntime().availableProcessors() / 2);
-            ExecutorService pool = Executors.newFixedThreadPool(renderers);
-            AtomicInteger running = new AtomicInteger(renderers);
-            for (int t = 0; t < renderers; t++)
-                pool.execute(() -> {
-                    try {
-                        for (int i; (i = next.getAndIncrement()) < todo.size() && !cancelled.getAsBoolean(); ) {
-                            ClipartItem it = todo.get(i);
-                            BufferedImage img;
-                            try {
-                                img = render(DrawingLoader.load(cat, it), Clip.SIZE, Color.WHITE);
-                            } catch (Exception | Error e) {
-                                img = null;
-                            }
-                            queue.put(new Rendered(it, img));
+        if (todo.isEmpty()) return;
+        ExecutorService side = Executors.newFixedThreadPool(2);   // the vocabulary, then scoring one batch at a time
+        Future<float[][]> words = model.textAlongside() ? side.submit(() -> vocabulary(model, vocabulary, cancelled))
+                : java.util.concurrent.CompletableFuture.completedFuture(vocabulary(model, vocabulary, cancelled));
+        ExecutorService scorer = Executors.newSingleThreadExecutor();
+        // render and prepare on several threads into a queue; the model takes them in batches
+        record Rendered(ClipartItem item, Object prepared) {}
+        BlockingQueue<Rendered> queue = new ArrayBlockingQueue<>(4 * BATCH);
+        Rendered last = new Rendered(null, null);
+        AtomicInteger next = new AtomicInteger();
+        int renderers = Math.max(1, Runtime.getRuntime().availableProcessors() / 2);
+        ExecutorService pool = Executors.newFixedThreadPool(renderers);
+        AtomicInteger running = new AtomicInteger(renderers);
+        for (int t = 0; t < renderers; t++)
+            pool.execute(() -> {
+                try {
+                    for (int i; (i = next.getAndIncrement()) < todo.size() && !cancelled.getAsBoolean(); ) {
+                        ClipartItem it = todo.get(i);
+                        Object prepared;
+                        try {
+                            prepared = model.prepare(render(DrawingLoader.load(cat, it), model.imageSize(), Color.WHITE));
+                        } catch (Exception | Error e) {
+                            prepared = null;
                         }
-                    } catch (InterruptedException ignored) {
-                    } finally {
-                        if (running.decrementAndGet() == 0) try { queue.put(last); } catch (InterruptedException ignored) { }
+                        queue.put(new Rendered(it, prepared));
                     }
-                });
-            int done = 0, sinceCheckpoint = 0;
-            List<Rendered> batch = new ArrayList<>();
-            try {
-                for (boolean end = false; !end; ) {
-                    Rendered r = queue.take();
-                    end = r == last;
-                    if (!end) {
-                        if (r.image() != null) batch.add(r);
-                        else into.put(r.item(), new String[0]);
-                    }
-                    if (batch.size() == BATCH || end && !batch.isEmpty()) {
-                        List<BufferedImage> imgs = new ArrayList<>();
-                        for (Rendered b : batch) imgs.add(b.image());
-                        float[][] e = clip.embedImages(imgs);
-                        for (int k = 0; k < batch.size(); k++) into.put(batch.get(k).item(), labels(e[k], words, vocabulary));
-                        done += batch.size();
-                        sinceCheckpoint += batch.size();
-                        batch.clear();
-                        progress.update("Visual keywords", done, todo.size());
-                        if (sinceCheckpoint >= 2000) { checkpoint.run(); sinceCheckpoint = 0; }
-                    }
-                    if (cancelled.getAsBoolean()) break;
+                } catch (InterruptedException ignored) {
+                } finally {
+                    if (running.decrementAndGet() == 0) try { queue.put(last); } catch (InterruptedException ignored) { }
                 }
-            } finally {
-                pool.shutdownNow();
-                pool.awaitTermination(1, TimeUnit.MINUTES);
-                checkpoint.run();
+            });
+        int done = 0, sinceCheckpoint = 0;
+        List<Rendered> batch = new ArrayList<>();
+        try {
+            for (boolean end = false; !end; ) {
+                Rendered r = queue.take();
+                end = r == last;
+                if (!end) {
+                    if (r.prepared() != null) batch.add(r);
+                    else into.put(r.item(), new String[0]);
+                }
+                if (batch.size() == BATCH || end && !batch.isEmpty()) {
+                    float[][] e = model.embedImages(batch.stream().map(Rendered::prepared).toList());
+                    List<ClipartItem> scored = batch.stream().map(Rendered::item).toList();
+                    scorer.execute(() -> {
+                        try {
+                            float[][] w = words.get();
+                            if (w != null) for (int k = 0; k < scored.size(); k++) into.put(scored.get(k), labels(e[k], w, vocabulary));
+                        } catch (Exception ignored) {   // the vocabulary failed or was cancelled: these stay to do
+                        }
+                    });
+                    done += batch.size();
+                    sinceCheckpoint += batch.size();
+                    batch.clear();
+                    progress.update("Visual keywords", done, todo.size());
+                    if (sinceCheckpoint >= 2000) { scorer.submit(() -> {}).get(); checkpoint.run(); sinceCheckpoint = 0; }
+                }
+                if (cancelled.getAsBoolean()) break;
             }
+            words.get();   // a failed vocabulary is this scan's failure
+        } finally {
+            pool.shutdownNow();
+            pool.awaitTermination(1, TimeUnit.MINUTES);
+            scorer.shutdown();
+            scorer.awaitTermination(1, TimeUnit.MINUTES);
+            side.shutdownNow();
+            checkpoint.run();
         }
+    }
+
+    /** Each word of {@code vocabulary} as the mean of its {@link #PROMPTS}, unit length; null if cancelled. */
+    private static float[][] vocabulary(Embedder model, List<String> vocabulary, BooleanSupplier cancelled) throws Exception {
+        float[][] words = new float[vocabulary.size()][];
+        for (int i = 0; i < vocabulary.size(); i += 256) {
+            List<String> batch = vocabulary.subList(i, Math.min(vocabulary.size(), i + 256));
+            for (String template : PROMPTS) {
+                float[][] e = model.embedTexts(batch.stream().map(w -> template.formatted(w)).toList());
+                for (int k = 0; k < e.length; k++) {
+                    if (words[i + k] == null) words[i + k] = new float[e[k].length];
+                    for (int c = 0; c < e[k].length; c++) words[i + k][c] += e[k][c];
+                }
+            }
+            if (cancelled.getAsBoolean()) return null;
+        }
+        return Embedder.unit(words);
     }
 
     private static String[] labels(float[] image, float[][] words, List<String> vocabulary) {
@@ -309,14 +322,14 @@ final class PictureKeywords {
             s[i] = d;
             best = Math.max(best, d);
         }
-        Integer[] order = new Integer[words.length];
-        for (int i = 0; i < order.length; i++) order[i] = i;
-        Arrays.sort(order, (a, b) -> Double.compare(s[b], s[a]));
+        // only words within the margin of the best can be chosen: sort just those
+        double cut = Math.max(FLOOR, best - MARGIN);
+        List<Integer> order = new ArrayList<>();
+        for (int i = 0; i < s.length; i++) if (s[i] >= cut) order.add(i);
+        order.sort((a, b) -> Double.compare(s[b], s[a]));
         List<String> out = new ArrayList<>();
-        for (int k = 0; k < order.length && out.size() < LABELS; k++) {
-            double v = s[order[k]];
-            if (v < FLOOR || v < best - MARGIN) break;
-            String w = vocabulary.get(order[k]);
+        for (int k = 0; k < order.size() && out.size() < LABELS; k++) {
+            String w = vocabulary.get(order.get(k));
             // one of a plural pair is enough ("square", "squares")
             if (!out.contains(w + "s") && !(w.endsWith("s") && out.contains(w.substring(0, w.length() - 1)))) out.add(w);
         }

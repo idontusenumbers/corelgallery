@@ -543,16 +543,39 @@ them (saved in Preferences).  Scores: Corel 6/4, name 3, text 3, colour/style/vi
   CRC of the class files of gallery.codec, gallery.drawing, PictureKeywords and DiscFonts), so any change to decoding
   or rendering redoes it at the next start, with no version number to bump.  The same pass keeps a fingerprint of each
   drawing's 64 px render.
-- Visual: CLIP ViT-B/32 (quantized ONNX export by Xenova, MIT) through ONNX Runtime 1.32.0; the model is downloaded on
-  request into ~/.corelgallery/clip.  `gallery.vision.Clip`: own BPE tokenizer (vocab.json, merges.txt), pictures
-  drawn at 224 px on white, CLIP's mean/deviation.  Vocabulary: Corel's keywords given to 10+ files; each word is
+- Visual: three paths (`gallery.vision.VisualModel`), the best the hardware allows picked at runtime
+  (`VisualModel.best`, overridden by -Dgallery.visualModel=NEURAL_ENGINE|GPU|CPU), each downloading its own files
+  into its own folder at first use, a path that fails to start giving way to the next (`Catalog.openVisualModel`):
+  - NEURAL_ENGINE: Apple's MobileCLIP-S0 (Core ML packages from apple/coreml-mobileclip) through
+    src/main/swift/mobileclip-helper.swift, which Gradle builds with swiftc on macOS into the jar (`MobileClip`
+    copies it out and runs two, one per model, over stdin/stdout); Apple silicon only.  Weights: Apple Machine
+    Learning Research Model License (non-commercial research; the model card's link to a sample-code licence is
+    dead).  Pictures 256 px BGRA, tokens padded with 0.
+  - GPU: CLIP ViT-B/32's picture model in half precision (Xenova's vision_model_fp16.onnx) on ONNX Runtime's WebGPU
+    provider, the quantized text model on the CPU beside it.  float16 input converted by `Clip.half` (Java 17 has no
+    Float.floatToFloat16; identical on a million values).
+  - CPU: CLIP ViT-B/32 quantized (Xenova, MIT), both models on the performance cores, vocabulary first.
+  All share `Tokenizer` (CLIP's BPE, vocab.json and merges.txt).  `Embedder.textAlongside`: where the text model
+  runs on other hardware than the picture model, the vocabulary is embedded while the first pictures are.
+  Measured through the real scan (M4 Pro; 640 drawings, app's labelling rule, share with a label among their own
+  Corel keywords; steady drawings a second): MobileCLIP-S0 on the Neural Engine 62.5% (18.2% of labels), ~950;
+  CLIP on the GPU 53.3% (12.8%), ~330; CLIP on the CPU 49.8-50.9% (12%), ~250.  The model alone: MobileCLIP-S0
+  1,650 pictures a second on the Neural Engine, S2 630 (70.2% top 6), B 257; CLIP fp16 401 on the GPU.  More render
+  threads than half the cores gain nothing on any path.  Pictures drawn on white.  Vocabulary: Corel's keywords given to 10+ files; each word is
   the mean of five prompts ("a clipart illustration of / a drawing of / a cartoon of / an icon of / a picture of
   <word>", `PictureKeywords.PROMPTS`); per picture up to 6 words within 0.03 of the best and above 0.2, one of
   each plural pair.  Tested on 640 drawings against their own Corel keywords (share with at least one label among
   them): 3+ files and one prompt 47.0%, five prompts 48.6%, 10+ files 50.3%, both 51.9%; subtracting each word's mean
   score (so words that score high on everything stop winning) was worse, 42.0%.  `VISUAL_METHOD` is part of
   visual.ser's signature: changing how labels are made drops the cache and the scan redoes everything.
-  Speed (M4 Pro, 14 cores): drawings about 135 a second, .wi photos about 24 (the x86 emulator: its stub lookup ran
+  Speed (M4 Pro, 10 performance + 4 efficiency cores), drawings, step by step (2,000 drawings): 135 a second;
+  pixels converted on the render threads ~135 (no gain); scoring sorts only words within the margin of the best
+  ~144; scoring beside the model's next batch ~149; the model on the performance cores only (`Clip.threads`,
+  sysctl hw.perflevel0.physicalcpu; its threads wait for each other, so one on an efficiency core holds the rest
+  back; ONNX Runtime's busy-waiting off was slower) ~230.  With one render thread the labels are identical to before
+  these steps.  Labels are not repeatable run to run (34% identical sets, 84% the same top label): the quantized
+  model scales each batch as a whole, and which drawings share a batch depends on the render threads.
+  Earlier figures: drawings about 135 a second, .wi photos about 24 (the x86 emulator: its stub lookup ran
   a HashMap on every instruction, now only in the stub range: 19 -> 24, pixel-identical), so the whole library takes
   about an hour; the vocabulary takes about 15 s.  CLIP alone does 209 pictures a second on the CPU (quantized
   model).  Core ML (the Neural Engine and GPU) does not help: ONNX Runtime hands it only 79-204 of the model's 1,101
