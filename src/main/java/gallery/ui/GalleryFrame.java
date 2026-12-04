@@ -391,7 +391,7 @@ public final class GalleryFrame extends JFrame {
     /** Catalog > Reset Visual Keywords: after confirming, forgets them all and scans again (stopping a running scan first). */
     private void resetVisualKeywords() {
         if (JOptionPane.showConfirmDialog(this, "Forget every visual keyword and look at every picture again?\n"
-                + "This takes a few hours in the background.", "Reset Visual Keywords", JOptionPane.OK_CANCEL_OPTION) != JOptionPane.OK_OPTION) return;
+                + "This takes about an hour in the background.", "Reset Visual Keywords", JOptionPane.OK_CANCEL_OPTION) != JOptionPane.OK_OPTION) return;
         if (visualCancel != null) { resetWhenStopped = true; visualCancel.set(true); visualItem.setEnabled(false); return; }
         restartVisualKeywords();
     }
@@ -413,7 +413,7 @@ public final class GalleryFrame extends JFrame {
 
     /**
      * The visual keyword scan, in the background from startup (after the text, colour and style pass): downloads the
-     * CLIP model the first time (about 155 MB), then does every picture not done yet, a few hours for the whole
+     * CLIP model the first time (about 155 MB), then does every picture not done yet, about an hour for the whole
      * library.  Resumable: a paused or interrupted scan carries on from where it was.
      */
     private void startVisualKeywords() {

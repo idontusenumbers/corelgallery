@@ -272,6 +272,10 @@ BIRD669, CORALRFF, OWL_MOON, romn0017): mean abs diff 1.3–3.5 of 255. File = R
    box grown by half its width, and for mitred, square-ended and calligraphic outlines at the edge the exact
    stroked outline (`CcxDecoder.shown`; THERM_CD's mitred corner reached 7% past the half-width box; 0 of 152,729
    files cropped now). Rounded out to whole units so the full and thumbnail decoders agree (all files match).
+   Speed: exact curve bounds are costly, so a shape is measured exactly only when its control-point box is not
+   already inside the frame so far (the biggest first), and spurs are looked for only after a quick test without
+   allocating (identical output on all 152,820 files with and without it). Against the decoder before this work
+   (97ad0d0), thread CPU time for 8,000 files: decoding +30%, thumbnail decode and draw at 128 px +11%.
    The BeginPage (-9) box is used only for a drawing that shows nothing. It was considered as the frame for
    templates (greeting cards, calendar pages, character sets, where the page might matter), but in all of those
    sets it equals the artwork's own box (shown/page area 1.00), except 37 alphabet letters whose page is a whole
@@ -287,7 +291,9 @@ BIRD669, CORALRFF, OWL_MOON, romn0017): mean abs diff 1.3–3.5 of 255. File = R
    hundreds of them, a blend CorelDRAW showed as a gradient. The decoder now draws them as hairlines (pen width 0) in
    their fill colour: against the previews 325 files better, 37 worse (mostly framing from the outline-width change).
    Hairlines export as the thinnest line each format has: PDF/EPS width 0, SVG 1px with
-   vector-effect="non-scaling-stroke" (was 0.01 units, near invisible), WMF width 1.
+   vector-effect="non-scaling-stroke" (was 0.01 units, near invisible), WMF a pixel at 96 dpi at the stated size (a
+   width of 0, Windows' cosmetic pen, is lost by Inkscape; 1 WMF unit was a fraction of a pixel). Checked by rendering
+   GOLF1, THERM_CD, A3, EUCAR23 and WOMAN09 in every format: SVG and WMF in Inkscape, PDF, AI and EPS in Ghostscript.
    Fill rule checked (2026-12-03): non-zero instead of even-odd is worse for 11,346 files, better for 890 (most only
    nearer to navy-silhouette previews); dropping repeated subpaths helps BRD20074 and breaks BLD00044, so neither.
    BRD20074 (Symbols, 8 colours): its scroll ends are subpaths that cancel out even-odd; the Gallery viewer's WMF
@@ -539,9 +545,19 @@ them (saved in Preferences).  Scores: Corel 6/4, name 3, text 3, colour/style/vi
   drawing's 64 px render.
 - Visual: CLIP ViT-B/32 (quantized ONNX export by Xenova, MIT) through ONNX Runtime 1.32.0; the model is downloaded on
   request into ~/.corelgallery/clip.  `gallery.vision.Clip`: own BPE tokenizer (vocab.json, merges.txt), pictures
-  drawn at 224 px on white, CLIP's mean/deviation.  Vocabulary: Corel's keywords given to 3+ files (8,530 words),
-  prompt "a clipart illustration of <word>"; per picture up to 6 words within 0.03 of the best and above 0.2, one of
-  each plural pair.  About 15 pictures a second on 14 cores (rendering on half the threads, the model on all); saved
+  drawn at 224 px on white, CLIP's mean/deviation.  Vocabulary: Corel's keywords given to 10+ files; each word is
+  the mean of five prompts ("a clipart illustration of / a drawing of / a cartoon of / an icon of / a picture of
+  <word>", `PictureKeywords.PROMPTS`); per picture up to 6 words within 0.03 of the best and above 0.2, one of
+  each plural pair.  Tested on 640 drawings against their own Corel keywords (share with at least one label among
+  them): 3+ files and one prompt 47.0%, five prompts 48.6%, 10+ files 50.3%, both 51.9%; subtracting each word's mean
+  score (so words that score high on everything stop winning) was worse, 42.0%.  `VISUAL_METHOD` is part of
+  visual.ser's signature: changing how labels are made drops the cache and the scan redoes everything.
+  Speed (M4 Pro, 14 cores): drawings about 135 a second, .wi photos about 24 (the x86 emulator: its stub lookup ran
+  a HashMap on every instruction, now only in the stub range: 19 -> 24, pixel-identical), so the whole library takes
+  about an hour; the vocabulary takes about 15 s.  CLIP alone does 209 pictures a second on the CPU (quantized
+  model).  Core ML (the Neural Engine and GPU) does not help: ONNX Runtime hands it only 79-204 of the model's 1,101
+  operations in some 50 pieces, so it ran at 46-169 a second; the full-precision export (350 MB) 124-159, half
+  precision 46-81.  More render threads than half the cores gain nothing.  Saved
   every 2,000 pictures to visual.ser, so a stopped scan resumes.  visual.ser keeps the render fingerprints its
   keywords were made from; at start, pictures whose render has changed since lose their visual keywords and the next
   scan redoes just those.  The scan starts by itself after the text/colour/style pass (downloading the model the first

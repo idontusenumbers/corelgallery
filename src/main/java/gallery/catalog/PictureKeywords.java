@@ -54,6 +54,19 @@ final class PictureKeywords {
 
     static final int VERSION = 1;
 
+    /**
+     * How a word is put to CLIP: the mean of these prompts.  One prompt ("a clipart illustration of ...") pulled every
+     * word towards generic cartoon looks; the mean of five matched pictures' own Corel keywords more often (640
+     * drawings: 47.0% to 51.9% with at least one label among them, with the 10-file vocabulary).
+     */
+    static final List<String> PROMPTS = List.of("a clipart illustration of %s", "a drawing of %s", "a cartoon of %s", "an icon of %s", "a picture of %s");
+
+    /** Changes whenever the way visual keywords are worked out changes: their cache is then dropped and rebuilt. */
+    static final int VISUAL_METHOD = 2;
+
+    /** The fewest files a Corel keyword must be given to, to be in the visual vocabulary (rarer words were mostly noise). */
+    static final int VISUAL_MIN_FILES = 10;
+
     // ---------------------------------------------------------------- text, colour, style (vector drawings)
 
     /**
@@ -213,10 +226,20 @@ final class PictureKeywords {
             progress.update("Preparing visual keywords", 0, vocabulary.size());
             float[][] words = new float[vocabulary.size()][];
             for (int i = 0; i < vocabulary.size(); i += 256) {
-                List<String> prompts = new ArrayList<>();
-                for (String w : vocabulary.subList(i, Math.min(vocabulary.size(), i + 256))) prompts.add("a clipart illustration of " + w);
-                float[][] e = clip.embedTexts(prompts);
-                System.arraycopy(e, 0, words, i, e.length);
+                List<String> batch = vocabulary.subList(i, Math.min(vocabulary.size(), i + 256));
+                for (String template : PROMPTS) {   // each word as the mean of its prompts, then back to unit length
+                    float[][] e = clip.embedTexts(batch.stream().map(w -> template.formatted(w)).toList());
+                    for (int k = 0; k < e.length; k++) {
+                        if (words[i + k] == null) words[i + k] = new float[e[k].length];
+                        for (int c = 0; c < e[k].length; c++) words[i + k][c] += e[k][c];
+                    }
+                }
+                for (int k = i; k < i + batch.size(); k++) {
+                    double sq = 0;
+                    for (float x : words[k]) sq += x * x;
+                    float scale = (float) (1 / Math.sqrt(sq));
+                    for (int c = 0; c < words[k].length; c++) words[k][c] *= scale;
+                }
                 progress.update("Preparing visual keywords", Math.min(vocabulary.size(), i + 256), vocabulary.size());
                 if (cancelled.getAsBoolean()) return;
             }

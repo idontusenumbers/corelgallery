@@ -364,6 +364,20 @@ public final class CompactDrawing implements Drawing {
 
         private Rectangle2D itemBounds(int i) { return itemShape(i).getBounds2D(); }
 
+        /** The box of shape {@code i}'s points, control points included (cheap; holds the shape). */
+        private Rectangle2D itemHull(int i) {
+            if (fill[i] instanceof VectorDrawing.Picture || fill[i] instanceof VectorDrawing.Clip || fill[i] instanceof VectorDrawing)
+                return itemBounds(i);   // kept whole
+            int a = xyStart[i], b = xyStart[i + 1];
+            if (a == b) return new Rectangle2D.Double();
+            int x0 = Integer.MAX_VALUE, y0 = Integer.MAX_VALUE, x1 = Integer.MIN_VALUE, y1 = Integer.MIN_VALUE;
+            for (int p = a; p < b; p += 2) {
+                x0 = Math.min(x0, xy[p]); x1 = Math.max(x1, xy[p]);
+                y0 = Math.min(y0, -xy[p + 1]); y1 = Math.max(y1, -xy[p + 1]);
+            }
+            return new Rectangle2D.Double(x0, y0, x1 - x0, y1 - y0);
+        }
+
         /** Shape {@code i}'s outline (a reused path for ordinary shapes). */
         private java.awt.Shape itemShape(int i) {
             if (fill[i] instanceof VectorDrawing.Picture p) return p.outline();
@@ -385,7 +399,7 @@ public final class CompactDrawing implements Drawing {
 
         @Override public Rectangle2D contentBounds() {
             // a shape kept whole carries its own pen
-            return CcxDecoder.shown(n, this::itemShape, i -> fill[i] instanceof VectorDrawing vd ? vd.items().get(0).pen() : pen[i]);
+            return CcxDecoder.shown(n, this::itemHull, this::itemShape, i -> fill[i] instanceof VectorDrawing vd ? vd.items().get(0).pen() : pen[i]);
         }
 
         private Color color(int rgb) {

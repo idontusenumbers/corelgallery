@@ -55,6 +55,7 @@ final class WmfWriter {
         double longest = Math.max(b.getWidth(), b.getHeight());
         if (!(longest > 0)) throw new IOException("This drawing is empty");
         double s = GRID / longest;
+        hairline = (int) Math.max(1, Math.round(GRID / (Math.max(size, 1) / 72.0) / 96));
         int w = (int) Math.max(1, Math.ceil(b.getWidth() * s)), h = (int) Math.max(1, Math.ceil(b.getHeight() * s));
         AffineTransform t = new AffineTransform(s, 0, 0, s, -b.getX() * s, -b.getY() * s);   // both y-down
 
@@ -68,6 +69,12 @@ final class WmfWriter {
         rec(0x0000);               // EOF
         return finish(w, h, size);
     }
+
+    /**
+     * How wide a hairline (pen width 0) is drawn, in WMF units: a pixel at 96 dpi at the stated size.  (A width of 0,
+     * Windows' one-pixel cosmetic pen, is lost by other readers: Inkscape draws nothing.)
+     */
+    private int hairline;
 
     /**
      * The area PowerClip contents are clipped to (in WMF units), or null.  WMF has no clip paths, so each shape drawn
@@ -162,7 +169,7 @@ final class WmfWriter {
         int style = PS_SOLID
                 | switch (pen.cap()) { case BasicStroke.CAP_SQUARE -> PS_ENDCAP_SQUARE; case BasicStroke.CAP_BUTT -> PS_ENDCAP_FLAT; default -> 0; }
                 | switch (pen.join()) { case BasicStroke.JOIN_BEVEL -> PS_JOIN_BEVEL; case BasicStroke.JOIN_MITER -> PS_JOIN_MITER; default -> 0; };
-        usePen(style, (int) Math.max(1, Math.min(32767, Math.round(pen.width() * s))), pen.rgb());
+        usePen(style, pen.width() > 0 ? (int) Math.max(1, Math.min(32767, Math.round(pen.width() * s))) : hairline, pen.rgb());
         for (int[] p : polygons(shape, false)) {
             // POLYLINE holds at most 65535 points: split long lines, sharing a point so they join up
             int pts = p.length / 2;

@@ -40,6 +40,8 @@ final class X86Vm {
     private final Map<Integer, Integer> tls = new HashMap<>();
     private int tlsN;
     private final Map<Integer, String> stubs = new HashMap<>();
+    /** The end of the stubs' address range (they start at BASE + STUB_OFF). */
+    private int stubEnd;
     private int imageBase = BASE;
     private int entryPoint;
     private final Map<String, Integer> exports = new HashMap<>();
@@ -97,6 +99,7 @@ final class X86Vm {
                 }
             }
         }
+        stubEnd = next;
         // exports
         int expRva = le32(d, dd), expSize = le32(d, dd + 4);
         if (expRva != 0) {
@@ -158,7 +161,7 @@ final class X86Vm {
         eip = addr;
         long limit = steps + maxSteps;
         while (eip != RET_MARK) {
-            if (stubs.containsKey(eip)) { stub(); continue; }
+            if (eip >= BASE + STUB_OFF && eip < stubEnd && stubs.containsKey(eip)) { stub(); continue; }   // the map only in the stub range: it is hit every step
             if (steps++ > limit) throw new IllegalStateException("x86 step limit exceeded");
             step();
         }

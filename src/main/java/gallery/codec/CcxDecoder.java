@@ -136,19 +136,26 @@ public final class CcxDecoder {
     }
 
     /**
-     * What {@code n} shapes show, as one box: each shape's box grown by half its outline's width, then, for mitred,
-     * square-ended and calligraphic outlines at the edge of that (whose corners, ends and nib reach further: THERM_CD
-     * by 7%), the exact outline, so nothing is cropped.  {@code shape(i)} may reuse one path object between calls.
+     * What {@code n} shapes show, as one box, so nothing is cropped and there is no margin: each shape's exact box
+     * grown by half its outline's width, then, for mitred, square-ended and calligraphic outlines at the edge (whose
+     * corners, ends and nib reach further: THERM_CD by 7%), the exact outline.  Exact curve bounds are costly, so a
+     * shape is measured exactly only when its control-point box ({@code hull}, which holds the curve) is not already
+     * inside the box so far; the biggest goes first.  {@code shape(i)} may reuse one path object between calls.
      */
-    static Rectangle2D shown(int n, java.util.function.IntFunction<java.awt.Shape> shape, java.util.function.IntFunction<VectorDrawing.Pen> pen) {
+    static Rectangle2D shown(int n, java.util.function.IntFunction<Rectangle2D> hull, java.util.function.IntFunction<java.awt.Shape> shape,
+                             java.util.function.IntFunction<VectorDrawing.Pen> pen) {
         Rectangle2D[] box = new Rectangle2D[n];
-        Rectangle2D u = null;
+        int big = 0;   // the biggest goes first: most others then lie inside it
         for (int i = 0; i < n; i++) {
-            Rectangle2D b = shape.apply(i).getBounds2D();
-            VectorDrawing.Pen p = pen.apply(i);
-            double h = p == null ? 0 : p.drawnWidth() / 2;
-            box[i] = b = new Rectangle2D.Double(b.getX() - h, b.getY() - h, b.getWidth() + 2 * h, b.getHeight() + 2 * h);
-            u = u == null ? b : u.createUnion(b);
+            box[i] = grown(hull.apply(i), pen.apply(i));
+            if (box[i].getWidth() * box[i].getHeight() > box[big].getWidth() * box[big].getHeight()) big = i;
+        }
+        Rectangle2D u = null;
+        for (int k = -1; k < n; k++) {
+            int i = k < 0 ? big : k;
+            if (n == 0 || k == big || u != null && inside(box[i], u)) continue;
+            box[i] = grown(shape.apply(i).getBounds2D(), pen.apply(i));
+            u = u == null ? box[i] : u.createUnion(box[i]);
         }
         if (u == null) return null;
         Rectangle2D all = (Rectangle2D) u.clone();
@@ -164,6 +171,31 @@ public final class CcxDecoder {
         // out to whole units: the two path forms (full and compact) stroke a hair apart, and thumbnails must match
         double x0 = Math.floor(u.getMinX()), y0 = Math.floor(u.getMinY());
         return new Rectangle2D.Double(x0, y0, Math.ceil(u.getMaxX()) - x0, Math.ceil(u.getMaxY()) - y0);
+    }
+
+    private static Rectangle2D grown(Rectangle2D b, VectorDrawing.Pen pen) {
+        double h = pen == null ? 0 : pen.drawnWidth() / 2;
+        return new Rectangle2D.Double(b.getX() - h, b.getY() - h, b.getWidth() + 2 * h, b.getHeight() + 2 * h);
+    }
+
+    /** Whether {@code a} lies within {@code b}, edges included (flat boxes too). */
+    private static boolean inside(Rectangle2D a, Rectangle2D b) {
+        return a.getMinX() >= b.getMinX() && a.getMaxX() <= b.getMaxX() && a.getMinY() >= b.getMinY() && a.getMaxY() <= b.getMaxY();
+    }
+
+    /** The box of a path's points, control points included: holds the path, and is cheap. */
+    static Rectangle2D hull(java.awt.Shape s) {
+        double[] c = new double[6];
+        double x0 = Double.MAX_VALUE, y0 = Double.MAX_VALUE, x1 = -Double.MAX_VALUE, y1 = -Double.MAX_VALUE;
+        for (java.awt.geom.PathIterator it = s.getPathIterator(null); !it.isDone(); it.next()) {
+            int t = it.currentSegment(c), k = t == java.awt.geom.PathIterator.SEG_CUBICTO ? 3 : t == java.awt.geom.PathIterator.SEG_QUADTO ? 2
+                    : t == java.awt.geom.PathIterator.SEG_CLOSE ? 0 : 1;
+            for (int j = 0; j < k; j++) {
+                x0 = Math.min(x0, c[2 * j]); x1 = Math.max(x1, c[2 * j]);
+                y0 = Math.min(y0, c[2 * j + 1]); y1 = Math.max(y1, c[2 * j + 1]);
+            }
+        }
+        return x0 > x1 ? new Rectangle2D.Double() : new Rectangle2D.Double(x0, y0, x1 - x0, y1 - y0);
     }
 
     /** Builds a VectorDrawing: one Path2D per shape. */
@@ -186,7 +218,9 @@ public final class CcxDecoder {
         @Override public void image(VectorDrawing.Picture picture) { items.add(VectorDrawing.Item.of(picture)); }
         @Override public void clip(VectorDrawing.Clip clip) { items.add(VectorDrawing.Item.of(clip)); }
         @Override public void shape(Path2D path, VectorDrawing.Fill fill, VectorDrawing.Pen pen) { items.add(new VectorDrawing.Item(path, fill, pen)); }
-        @Override public Rectangle2D contentBounds() { return shown(items.size(), i -> items.get(i).path(), i -> items.get(i).pen()); }
+        @Override public Rectangle2D contentBounds() {
+            return shown(items.size(), i -> hull(items.get(i).path()), i -> items.get(i).path(), i -> items.get(i).pen());
+        }
     }
 
     /** Decompresses the page chunk (with the resource tables following it) into {@code s.page}; returns its length. */
@@ -1444,13 +1478,12 @@ public final class CcxDecoder {
      * an outline, where a spur draws nothing.  Returns points (s16 x, y) then node types, as the record stores them.
      */
     private static byte[] withoutSpurs(byte[] d, int px, int tp, int n) {
+        if (!maySpur(d, px, tp, n)) return null;
         List<int[]> out = new ArrayList<>();   // {x, y, type}
         boolean changed = false;
         for (int i = 0; i < n; ) {
-            int j = i + 1;   // the subpath: a move, then nodes up to the next move
-            while (j < n && (d[tp + j] & 0xC0) != 0) j++;
-            boolean lines = (d[tp + i] & 0xC0) == 0 && j - i >= 3 && (d[tp + j - 1] & 8) != 0;
-            for (int k = i + 1; k < j && lines; k++) lines = (d[tp + k] & 0xC0) == 0x40;
+            int j = subpathEnd(d, tp, n, i);
+            boolean lines = closedLines(d, tp, i, j);
             List<int[]> pts = new ArrayList<>();
             for (int k = i; k < j; k++) pts.add(new int[]{s16(d, px + 4 * k), s16(d, px + 4 * k + 2), d[tp + k] & 0xff});
             if (lines) {
@@ -1470,14 +1503,11 @@ public final class CcxDecoder {
                         }
                     }
                 }
-                if (spur) {
+                if (spur) {   // what is left: a move, lines, and a closing line back to the start
                     changed = true;
                     pts = new ArrayList<>();
-                    if (ring.size() >= 3)
-                        for (int k = 0; k < ring.size(); k++)
-                            pts.add(new int[]{ring.get(k)[0], ring.get(k)[1], k == 0 ? 0 : k == ring.size() - 1 ? 0x48 : 0x40});
-                    if (!pts.isEmpty()) pts.add(new int[]{pts.get(0)[0], pts.get(0)[1], 0x48});   // back to the start, closed
-                    if (!pts.isEmpty()) pts.get(pts.size() - 2)[2] = 0x40;
+                    for (int k = 0; k < ring.size() && ring.size() >= 3; k++) pts.add(new int[]{ring.get(k)[0], ring.get(k)[1], k == 0 ? 0 : 0x40});
+                    if (!pts.isEmpty()) pts.add(new int[]{pts.get(0)[0], pts.get(0)[1], 0x48});
                 }
             }
             out.addAll(pts);
@@ -1507,6 +1537,55 @@ public final class CcxDecoder {
             sameY &= s16(d, px + 4 * i + 2) == s16(d, px + 2);
         }
         return n > 1 && (sameX || sameY);
+    }
+
+    /**
+     * A quick test, without allocating, that passes every shape {@link #withoutSpurs} could change (and some more): a
+     * closed subpath of lines with fewer than three distinct points, or one that turns straight back (A, V, A) at a
+     * point on its outer edge (a spur that sticks out must end there).
+     */
+    private static boolean maySpur(byte[] d, int px, int tp, int n) {
+        for (int i = 0; i < n; ) {
+            int j = subpathEnd(d, tp, n, i);
+            if (closedLines(d, tp, i, j)) {
+                int x0 = Integer.MAX_VALUE, y0 = Integer.MAX_VALUE, x1 = Integer.MIN_VALUE, y1 = Integer.MIN_VALUE;
+                for (int k = i; k < j; k++) {
+                    int x = s16(d, px + 4 * k), y = s16(d, px + 4 * k + 2);
+                    x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+                }
+                long a = Long.MIN_VALUE, b = Long.MIN_VALUE, first = Long.MIN_VALUE;   // the last two distinct points
+                int distinct = 0, past = 0;
+                for (int k = i; k < 2 * j - i && past < 2; k++) {   // past the end, round to two new points from the start
+                    int q = i + (k - i) % (j - i);
+                    long p = (long) s16(d, px + 4 * q) << 32 | (s16(d, px + 4 * q + 2) & 0xFFFFFFFFL);
+                    if (p == b) continue;
+                    if (k >= j) past++;
+                    int bx = (int) (b >> 32), by = (int) b;
+                    if (p == a && (bx == x0 || bx == x1 || by == y0 || by == y1)) return true;
+                    if (k < j && p != first) distinct++;
+                    if (k == i) first = p;
+                    a = b;
+                    b = p;
+                }
+                if (distinct < 3) return true;
+            }
+            i = j;
+        }
+        return false;
+    }
+
+    /** Where the subpath starting at node {@code i} ends: the next move, or {@code n}. */
+    private static int subpathEnd(byte[] d, int tp, int n, int i) {
+        int j = i + 1;
+        while (j < n && (d[tp + j] & 0xC0) != 0) j++;
+        return j;
+    }
+
+    /** Whether nodes {@code i} to {@code j} are a closed subpath of straight lines (a move, lines, the closing flag). */
+    private static boolean closedLines(byte[] d, int tp, int i, int j) {
+        if ((d[tp + i] & 0xC0) != 0 || j - i < 3 || (d[tp + j - 1] & 8) == 0) return false;
+        for (int k = i + 1; k < j; k++) if ((d[tp + k] & 0xC0) != 0x40) return false;
+        return true;
     }
 
     private static boolean same(int[] a, int[] b) { return a[0] == b[0] && a[1] == b[1]; }

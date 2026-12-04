@@ -605,9 +605,12 @@ public final class Catalog {
         return v;
     }
 
+    /** The visual cache's signature: the discs, and how its keywords were worked out. */
+    private String visualSignature() { return dupSignature() + "#visual" + PictureKeywords.VISUAL_METHOD; }
+
     /** The visual cache for {@code words}: with the fingerprints of the renders they were made from. */
     private PictureKeywords.Store visualStore(Map<ClipartItem, String[]> words) {
-        return new PictureKeywords.Store(PictureKeywords.VERSION, dupSignature(), Map.of(KeywordSource.VISUAL, new HashMap<>(words)),
+        return new PictureKeywords.Store(PictureKeywords.VERSION, visualSignature(), Map.of(KeywordSource.VISUAL, new HashMap<>(words)),
                 renders.isEmpty() ? null : renders);
     }
 
@@ -633,7 +636,7 @@ public final class Catalog {
             writeCache("pictures.ser", p);
         }
         renders = p.renders() == null ? Map.of() : p.renders();
-        PictureKeywords.Store v = cachedStore("visual.ser", dupSignature());
+        PictureKeywords.Store v = cachedStore("visual.ser", visualSignature());
         synchronized (this) {   // a visual scan already running keeps its own map
             putWords(p.words());
             if (v != null && !pictureWords.containsKey(KeywordSource.VISUAL)) {
@@ -708,7 +711,7 @@ public final class Catalog {
         if (ci == null) throw new IOException("Visual keywords use Corel's keyword list, from disc 1: add it first");
         Map<ClipartItem, String[]> into;
         synchronized (this) {
-            PictureKeywords.Store cached = pictureWords.containsKey(KeywordSource.VISUAL) ? null : cachedStore("visual.ser", dupSignature());
+            PictureKeywords.Store cached = pictureWords.containsKey(KeywordSource.VISUAL) ? null : cachedStore("visual.ser", visualSignature());
             into = new java.util.concurrent.ConcurrentHashMap<>(pictureWords.getOrDefault(KeywordSource.VISUAL,
                     cached == null ? Map.of() : stillValid(cached)));
             putWords(Map.of(KeywordSource.VISUAL, into));
@@ -717,7 +720,7 @@ public final class Catalog {
         // swi32.dll: much slower), so most of the library is covered early
         List<ClipartItem> items = indexItems(it -> true);
         items.sort(Comparator.comparingInt(it -> it.isVector() ? 0 : it.ext().equals("wi") ? 2 : 1));
-        PictureKeywords.visual(this, items, ci.commonWords(3), visualModelDir(), into, progress, cancelled,
+        PictureKeywords.visual(this, items, ci.commonWords(PictureKeywords.VISUAL_MIN_FILES), visualModelDir(), into, progress, cancelled,
                 () -> writeCache("visual.ser", visualStore(into)));
     }
 
