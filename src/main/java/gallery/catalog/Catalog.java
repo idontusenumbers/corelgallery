@@ -30,6 +30,11 @@ public final class Catalog {
 
         public final String label;
         KeywordSource(String label) { this.label = label; }
+        /**
+         * Whether the user can leave this kind out of searches (the Search In menu).  Colours and style are always
+         * searched: a search for "purple" or "silhouette" means that colour or style.
+         */
+        public boolean optional() { return this != COLOUR && this != STYLE; }
         /** Score of a match, beside a file name's 3 and Corel's 6 (exact) or 4 (prefix). */
         int score() { return switch (this) { case TEXT -> 3; case COLOUR, STYLE, VISUAL -> 2; default -> 1; }; }
     }

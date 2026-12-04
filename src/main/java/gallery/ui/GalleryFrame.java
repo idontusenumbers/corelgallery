@@ -468,7 +468,7 @@ public final class GalleryFrame extends JFrame {
         visualItem.setEnabled(true);
         java.util.concurrent.atomic.AtomicBoolean cancel = new java.util.concurrent.atomic.AtomicBoolean();
         visualCancel = cancel;
-        TaskBar bar = new TaskBar("Visual keywords…");
+        TaskBar bar = new TaskBar("Visually tagging images…");
         // while it runs, the tree's Keywords branch takes in the new keywords (when there is no search to disturb)
         Timer live = new Timer(1_000, e -> { if (searchField.getText().isBlank()) refreshKeywordsBranch(); });
         live.start();
@@ -487,11 +487,11 @@ public final class GalleryFrame extends JFrame {
                 int[] c = catalog.visualCoverage();
                 try {
                     get();
-                    status.setText((cancel.get() ? "Visual keywords paused: " : "Visual keywords done: ")
+                    status.setText((cancel.get() ? "Visual tagging paused: " : "Visual tagging done: ")
                             + String.format("%,d of %,d pictures", c[0], c[1]));
                     if (!cancel.get()) visualDone();
                 } catch (Exception e) {
-                    status.setText("Visual keywords failed: " + reason(e));
+                    status.setText("Visual tagging failed: " + reason(e));
                 }
                 if (!searchField.getText().isBlank()) runSearch();
                 if (resetWhenStopped) { resetWhenStopped = false; restartVisualKeywords(); }
@@ -536,17 +536,20 @@ public final class GalleryFrame extends JFrame {
         EnumSet<Catalog.KeywordSource> s = EnumSet.noneOf(Catalog.KeywordSource.class);
         for (String n : PREFS.get("keywordSources", "").split(","))
             try { s.add(Catalog.KeywordSource.valueOf(n)); } catch (IllegalArgumentException ignored) { }
-        return s.isEmpty() ? EnumSet.allOf(Catalog.KeywordSource.class) : s;
+        if (s.isEmpty()) return EnumSet.allOf(Catalog.KeywordSource.class);
+        for (Catalog.KeywordSource k : Catalog.KeywordSource.values()) if (!k.optional()) s.add(k);   // always searched
+        return s;
     }
 
-    /** The Search In menu: which kinds of keyword a search term may match. */
+    /** The Search In menu: which kinds of keyword a search term may match (colours and style always). */
     private void showSourcesMenu() {
         JPopupMenu m = new JPopupMenu();
         for (Catalog.KeywordSource src : Catalog.KeywordSource.values()) {
+            if (!src.optional()) continue;
             JCheckBoxMenuItem mi = new JCheckBoxMenuItem(src.label, sources.contains(src));
             mi.addActionListener(e -> {
                 if (mi.isSelected()) sources.add(src);
-                else if (sources.size() > 1) sources.remove(src);
+                else if (sources.stream().filter(Catalog.KeywordSource::optional).count() > 1) sources.remove(src);
                 else mi.setSelected(true);   // keep at least one
                 PREFS.put("keywordSources", String.join(",", sources.stream().map(Enum::name).toList()));
                 updateSourcesButton();
@@ -558,9 +561,11 @@ public final class GalleryFrame extends JFrame {
     }
 
     private void updateSourcesButton() {
-        int n = Catalog.KeywordSource.values().length;
-        sourcesBtn.setText(sources.size() == n ? "Search in: all ▾" : "Search in: " + sources.size() + " of " + n + " ▾");
-        sourcesBtn.setToolTipText("Search in: " + String.join(", ", sources.stream().map(s -> s.label).toList()));
+        List<Catalog.KeywordSource> chosen = sources.stream().filter(Catalog.KeywordSource::optional).toList();
+        long n = java.util.Arrays.stream(Catalog.KeywordSource.values()).filter(Catalog.KeywordSource::optional).count();
+        sourcesBtn.setText(chosen.size() == n ? "Search in: all ▾" : "Search in: " + chosen.size() + " of " + n + " ▾");
+        sourcesBtn.setToolTipText("Search in: " + String.join(", ", chosen.stream().map(s -> s.label).toList())
+                + " (colours and style always)");
     }
 
     /**
@@ -684,10 +689,7 @@ public final class GalleryFrame extends JFrame {
     /** The Keywords branch: Corel's and the visual keywords of {@code items}, in folders by first letter. */
     private DefaultMutableTreeNode keywordsNode(List<ClipartItem> items) {
         SortedMap<String, int[]> counts = catalog.keywordCounts(items);
-        int[] visual = catalog.visualCoverage();
-        // the keyword count barely moves while the visual scan runs (its words are Corel's), so show its progress too
-        DefaultMutableTreeNode root = new DefaultMutableTreeNode("Keywords  (" + String.format("%,d", counts.size()) + ")"
-                + (visual[0] > 0 ? String.format("  · visual %,d of %,d", visual[0], visual[1]) : ""));
+        DefaultMutableTreeNode root = new DefaultMutableTreeNode("Keywords  (" + String.format("%,d", counts.size()) + ")");
         Map<String, DefaultMutableTreeNode> letters = new TreeMap<>();
         counts.forEach((word, n) -> {
             char c = Character.toUpperCase(word.charAt(0));

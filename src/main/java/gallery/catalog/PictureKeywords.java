@@ -293,7 +293,7 @@ final class PictureKeywords {
                                     scoring.arriveAndDeregister();
                                 }
                             });
-                            progress.update("Visual keywords", done.addAndGet(b.size()), todo.size());
+                            progress.update("Visually tagging images", done.addAndGet(b.size()), todo.size());
                         } catch (Exception ex) {
                             failure.compareAndSet(null, ex);
                         } finally {
