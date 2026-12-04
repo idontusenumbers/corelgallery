@@ -63,7 +63,7 @@ final class PictureKeywords {
     static final List<String> PROMPTS = List.of("a clipart illustration of %s", "a drawing of %s", "a cartoon of %s", "an icon of %s", "a picture of %s");
 
     /** Changes whenever the way visual keywords are worked out changes: their cache is then dropped and rebuilt. */
-    static final int VISUAL_METHOD = 2;
+    static final int VISUAL_METHOD = 3;
 
     /** The fewest files a Corel keyword must be given to, to be in the visual vocabulary (rarer words were mostly noise). */
     static final int VISUAL_MIN_FILES = 10;
@@ -210,8 +210,8 @@ final class PictureKeywords {
 
     // ---------------------------------------------------------------- visual (CLIP)
 
-    private static final int BATCH = 32, LABELS = 6;
-    private static final double MARGIN = 0.03, FLOOR = 0.2;
+    private static final int BATCH = 32, LABELS = 12;
+    private static final double MARGIN = 0.05, FLOOR = 0.2;
 
     /**
      * The visual keywords of {@code items}: each picture's best-matching words of {@code vocabulary}, by {@code model}.

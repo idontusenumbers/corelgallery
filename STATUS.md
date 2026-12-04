@@ -424,6 +424,17 @@ files): mirrored 22.0 vs as-linear 22.9 vs other sweeps 23.2-23.6 — the weakes
 pixel, 1,024-entry colour table). Exports: conical has no equivalent in SVG/PDF/EPS, so it is written as wedges (one per
 8-bit colour step, each over the last, clipped to the shape); WMF the same. Linear/radial stay true gradients.
 
+## Groups (2026-12-04)
+-13 BeginGroup / -14 EndGroup (in 2,087 of 3,000 files, ~4 groups each, nested) were ignored; now `CcxDecoder` records
+them, and each text object (-72..-73), as `VectorDrawing.Group` item ranges (`groupsOpening`/`groupsClosing` per
+item; PowerClip contents and pattern art keep their own).  Drawing ignores them.  SVG: `<g>`.  PDF/AI: a form
+XObject per group (q/Q is not a group to importers: Inkscape makes groups of forms and marked content, not of q/Q),
+sharing the page's resources (one dictionary object); a tiling pattern used inside a form maps from drawing units,
+not the page (7 of 200 pattern files were misplaced before that).  Check: 200 grouped files with clips, gradients,
+patterns, pictures, rendered by macOS (sips) with and without groups: 199 identical, TURTLE 6 px (pattern phase
+rounding).  regressionCheck: only SVG and PDF of grouped files change; ungrouped PDFs are byte-identical.  EPS and
+WMF have no groups.
+
 ## .WI photos — Java port of swi32.dll (the DLL in X86Vm as fallback)
 Decoder: `WiNative`, a port of `Gallery/Programs/swi32.dll` (disc 1) for the one parameter set every photo on the discs
 uses (census of all 60,195: "WI" v4, 3 channels, depth 8, [134]=2, coder [108]=2 / [104]=1, no unary counts; 384x256
@@ -592,8 +603,9 @@ them (saved in Preferences).  Scores: Corel 6/4, name 3, text 3, colour/style/vi
   1,650 pictures a second on the Neural Engine, S2 630 (70.2% top 6), B 257; CLIP fp16 401 on the GPU.  More render
   threads than half the cores gain nothing on any path.  Pictures drawn on white.  Vocabulary: Corel's keywords given to 10+ files; each word is
   the mean of five prompts ("a clipart illustration of / a drawing of / a cartoon of / an icon of / a picture of
-  <word>", `PictureKeywords.PROMPTS`); per picture up to 6 words within 0.03 of the best and above 0.2, one of
-  each plural pair.  Tested on 640 drawings against their own Corel keywords (share with at least one label among
+  <word>", `PictureKeywords.PROMPTS`); per picture up to 12 words within 0.05 of the best and above 0.2, one of
+  each plural pair (2026-12-04, method 3: was up to 6 within 0.03; 2,000 of each, MobileCLIP-S0: drawings 4.41 -> 9.48
+  words on average, photos 3.69 -> 6.38, the library 4.2 -> 8.6; the added words are weaker matches).  Tested on 640 drawings against their own Corel keywords (share with at least one label among
   them): 3+ files and one prompt 47.0%, five prompts 48.6%, 10+ files 50.3%, both 51.9%; subtracting each word's mean
   score (so words that score high on everything stop winning) was worse, 42.0%.  `VISUAL_METHOD` is part of
   visual.ser's signature: changing how labels are made drops the cache and the scan redoes everything.
@@ -619,6 +631,15 @@ them (saved in Preferences).  Scores: Corel 6/4, name 3, text 3, colour/style/vi
   butterflies, clouds, flowers, frames and quilt patterns named correctly.
 
 ## Not done / ideas
+- Visual keywords for objects within drawings (tried 2026-12-04, not adopted). 640 drawings with Corel keywords in the
+  vocabulary, scored against them (hit = a label among them), two samples; whole drawing (current): hit 69.1 / 73.8%,
+  precision 17.5 / 18.4%, recall 24.1 / 26.9%.  CorelDRAW's groups as objects (3-60% of the drawing, outermost, largest
+  4): only 13% of drawings have one, mostly parts (shading, outlines, frames) adding shape words; hit 70.0%, recall
+  24.5%.  Overlapping crops (4 corners at 60% + centre), each crop's top 3 words within 0.03 of its best, kept when
+  within 0.10 of the whole's best: hit 72.3 / 77.2%, precision 14.5 / 15.1%, recall 25.9 / 29.1%, but 6 model runs per
+  drawing (~45 min for the drawings) and much of what it adds is wrong (eel, stingray for a jaw; bicep for an ostrich).
+  Words in 2+ crops: hit 70.2 / 75.2%, precision 16.2 / 17.2%; mean of whole and crops, or max: no better than whole.
+  The model's 256 px input is the limit; a model taking larger pictures would be the next thing to try.
 - Text: done (see the Text section). Clipping would be 88-90
   (AddClippingRegion, RemoveLastClippingRegion, ClearClipping): none in all 152,822 files. Also ignored, harmlessly: -17
   BeginProcedure / -18 EndSection (proc markers); -22/-23 Begin/EndEmbedded (13 files) only ever wrap the art inside a

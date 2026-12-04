@@ -766,7 +766,8 @@ public final class Catalog {
      * ch, sh; a final "s" except after s, u or i), which keeps "glass", "bus" and "tennis" whole; keyword-singulars.tsv covers
      * the words those rules get wrong ("news", "series", "children", "leaves").
      */
-    static String keywordKey(String word) { return KEYWORD_KEYS.computeIfAbsent(word, Catalog::makeKeywordKey); }
+    /** The form spellings of one keyword share (case, possessives, plurals folded). */
+    public static String keywordKey(String word) { return KEYWORD_KEYS.computeIfAbsent(word, Catalog::makeKeywordKey); }
 
     private static final Map<String, String> KEYWORD_KEYS = new java.util.concurrent.ConcurrentHashMap<>();
 
@@ -981,6 +982,25 @@ public final class Catalog {
         return out.toArray(new String[0]);
     }
 
+    private static boolean hit(String[] toks, String term, boolean wholeWords) {
+        return wholeWords ? hitWhole(toks, term) : hit(toks, term);
+    }
+
+    /**
+     * Whole-word matching: a word equals the term, as the same keyword (plurals, possessives and the irregular
+     * singulars of keyword-singulars.tsv folded: "man" finds "men" but not "manuscript").
+     */
+    private static boolean hitWhole(String[] toks, String term) {
+        String key = keywordKey(term);
+        for (String t : toks) {
+            if (t.equals(term) || keywordKey(t).equals(key)) return true;
+            // 8.3 truncation: folder "Christma" should match the search "christmas"
+            if (t.length() == 8 && term.length() > 8 && term.startsWith(t)) return true;
+            if (t.indexOf(' ') > 0) for (String w : t.split(" ")) if (w.equals(term) || keywordKey(w).equals(key)) return true;
+        }
+        return false;
+    }
+
     private static boolean hit(String[] toks, String term) {
         String singular = term.length() > 3 && term.endsWith("s") ? term.substring(0, term.length() - 1) : null;
         for (String t : toks) {
@@ -1078,13 +1098,23 @@ public final class Catalog {
         @Override public int size() { return n; }
     }
 
+    /** {@code needle} in {@code hay} as a whole word (not inside a longer run of letters or digits), ignoring case. */
+    private static boolean wordIgnoreCase(String hay, String needle) {
+        int m = needle.length();
+        for (int i = hay.length() - m; i >= 0; i--)
+            if (hay.regionMatches(true, i, needle, 0, m)
+                    && (i == 0 || !Character.isLetterOrDigit(hay.charAt(i - 1)))
+                    && (i + m == hay.length() || !Character.isLetterOrDigit(hay.charAt(i + m)))) return true;
+        return false;
+    }
+
     private static boolean containsIgnoreCase(String hay, String needle) {
         int m = needle.length();
         for (int i = hay.length() - m; i >= 0; i--) if (hay.regionMatches(true, i, needle, 0, m)) return true;
         return false;
     }
 
-    private List<ClipartItem> searchWebArt(String query, String category) {
+    private List<ClipartItem> searchWebArt(String query, String category, boolean wholeWords) {
         List<String> inc = new ArrayList<>(), exc = new ArrayList<>();
         for (String t : query.toLowerCase(Locale.ROOT).trim().split("\\s+")) {
             if (t.isEmpty() || t.startsWith("ext:")) continue;
@@ -1102,8 +1132,8 @@ public final class Catalog {
             for (int f = 0; f < fl.length; f++) {
                 ok[f] = category == null || category.isEmpty()
                         || (w.folders[f] + "/").regionMatches(true, 0, category, 0, category.length());
-                for (int t = 0; t < inc.size(); t++) incIn[t][f] = fl[f].contains(inc.get(t));
-                for (int t = 0; t < exc.size(); t++) excIn[t][f] = fl[f].contains(exc.get(t));
+                for (int t = 0; t < inc.size(); t++) incIn[t][f] = wholeWords ? wordIgnoreCase(fl[f], inc.get(t)) : fl[f].contains(inc.get(t));
+                for (int t = 0; t < exc.size(); t++) excIn[t][f] = wholeWords ? wordIgnoreCase(fl[f], exc.get(t)) : fl[f].contains(exc.get(t));
             }
             outer:
             for (int i = 0; i < w.names.length; i++) {
@@ -1111,9 +1141,9 @@ public final class Catalog {
                 if (!ok[f]) continue;
                 String name = w.names[i];
                 for (int t = 0; t < inc.size(); t++)
-                    if (!incIn[t][f] && !containsIgnoreCase(name, inc.get(t))) continue outer;
+                    if (!incIn[t][f] && !(wholeWords ? wordIgnoreCase(name, inc.get(t)) : containsIgnoreCase(name, inc.get(t)))) continue outer;
                 for (int t = 0; t < exc.size(); t++)
-                    if (excIn[t][f] || containsIgnoreCase(name, exc.get(t))) continue outer;
+                    if (excIn[t][f] || (wholeWords ? wordIgnoreCase(name, exc.get(t)) : containsIgnoreCase(name, exc.get(t)))) continue outer;
                 if (n == cap) { cap *= 2; who = Arrays.copyOf(who, cap); idx = Arrays.copyOf(idx, cap); }
                 who[n] = s; idx[n] = i; n++;
             }
@@ -1133,7 +1163,15 @@ public final class Catalog {
 
     /** As {@link #search(String, Filter, String)}, matching terms only against the {@code sources} chosen. */
     public List<ClipartItem> search(String query, Filter filter, String category, Set<KeywordSource> sources) {
-        if (filter == Filter.WEBART) return searchWebArt(query, category);
+        return search(query, filter, category, sources, false);
+    }
+
+    /**
+     * As {@link #search(String, Filter, String, Set)}; with {@code wholeWords} a term matches only whole words (and
+     * their plurals), not the start of longer ones: "man" finds "man" and "men", not "manuscript".
+     */
+    public List<ClipartItem> search(String query, Filter filter, String category, Set<KeywordSource> sources, boolean wholeWords) {
+        if (filter == Filter.WEBART) return searchWebArt(query, category, wholeWords);
         boolean names = sources.contains(KeywordSource.FILE_NAME), paths = sources.contains(KeywordSource.FILE_PATH);
         List<Map<ClipartItem, String[]>> extra = new ArrayList<>();
         List<KeywordSource> extraSrc = new ArrayList<>();
@@ -1162,7 +1200,13 @@ public final class Catalog {
             int[] sc = new int[n];
             boolean any = false;
             for (int f : ci.exact(term)) { int i = f < l2i.length ? l2i[f] : -1; if (i >= 0) { sc[i] = 6; any = true; } }
-            if (term.length() >= 3)
+            if (wholeWords) {   // irregular forms of the same keyword ("men" for "man")
+                String key = keywordKey(term);
+                for (var e : IRREGULAR.entrySet())
+                    if (e.getValue().equals(key) && !e.getKey().equals(term))
+                        for (int f : ci.exact(e.getKey())) { int i = f < l2i.length ? l2i[f] : -1; if (i >= 0) { sc[i] = 6; any = true; } }
+            }
+            if (!wholeWords && term.length() >= 3)
                 for (int f : ci.prefix(term)) { int i = f < l2i.length ? l2i[f] : -1; if (i >= 0 && sc[i] == 0) { sc[i] = 4; any = true; } }
             kw[t] = any ? sc : null;
         }
@@ -1191,22 +1235,22 @@ public final class Catalog {
                 int s = kw[t] != null ? kw[t][i] : 0;
                 if (term.indexOf('/') >= 0) {   // part of a path, e.g. "business/busin"
                     if (paths && ix.item().path().toLowerCase(Locale.ROOT).contains(term)) s = Math.max(s, 3);
-                } else if (names && hit(ix.name(), term)) s = Math.max(s, 3) + (s > 0 ? 1 : 0);
-                else if (s == 0 && paths && hit(ix.dirs(), term)) s = 1;
+                } else if (names && hit(ix.name(), term, wholeWords)) s = Math.max(s, 3) + (s > 0 ? 1 : 0);
+                else if (s == 0 && paths && hit(ix.dirs(), term, wholeWords)) s = 1;
                 for (int k = 0; k < extra.size(); k++) {
                     String[] w = extra.get(k).get(ix.item());
-                    if (w != null && hit(w, term)) s += extraSrc.get(k).score();
+                    if (w != null && hit(w, term, wholeWords)) s += extraSrc.get(k).score();
                 }
                 if (s == 0) continue outer;
                 score += s;
             }
             for (int t = 0; t < exc.size(); t++) {
                 String e = exc.get(t);
-                if (names && hit(ix.name(), e) || paths && hit(ix.dirs(), e) || (excKw[t] != null && excKw[t][i])
+                if (names && hit(ix.name(), e, wholeWords) || paths && hit(ix.dirs(), e, wholeWords) || (excKw[t] != null && excKw[t][i])
                         || paths && e.indexOf('/') >= 0 && ix.item().path().toLowerCase(Locale.ROOT).contains(e)) continue outer;
                 for (Map<ClipartItem, String[]> m : extra) {
                     String[] w = m.get(ix.item());
-                    if (w != null && hit(w, e)) continue outer;
+                    if (w != null && hit(w, e, wholeWords)) continue outer;
                 }
             }
             hits.add(new Scored(ix.item(), score));

@@ -30,7 +30,7 @@ import java.util.zip.Inflater;
  * page chunk: 'page' u32 size, then instructions
  *   instruction: u16 size, s16 code, payload  (size 0xFFFF => u32 size follows, then s16 code)
  *     -9 BeginPage (bbox)   -67 PolyCurve   -111 JumpAbsolute (u32 file offset)
- *     -69 DrawImage, -72/-73 text group, -85 SetCharStyle, -65 DrawChars  (-11/-12 layer, -13/-14 group: ignored)
+ *     -69 DrawImage, -72/-73 text group, -85 SetCharStyle, -65 DrawChars  (-11/-12 layer: ignored, -13/-14 group: kept for exports)
  *   PolyCurve payload: u8 mask (1=fill, 2=outline)
  *     fill:    u16 type; 1 uniform = u16 colour, u16 screen; 2 fountain = 18 header bytes, u16 n, n x (u16 colour, u16 pos%)
  *              fountain header (as libcdr reads it): u16 type (0 linear, 1 radial, 2 conical, 3 square), u16 screen,
@@ -133,6 +133,9 @@ public final class CcxDecoder {
         void shape(Path2D path, VectorDrawing.Fill fill, VectorDrawing.Pen pen);
         /** Union of the shapes' bounds (y down), or null if there are none. */
         Rectangle2D contentBounds();
+        /** A group (CorelDRAW's BeginGroup, or a text object) starts: what follows until its {@link #endGroup} belongs to it. */
+        default void beginGroup() {}
+        default void endGroup() {}
     }
 
     /**
@@ -201,6 +204,9 @@ public final class CcxDecoder {
     /** Builds a VectorDrawing: one Path2D per shape. */
     private static final class PathSink implements Sink {
         final List<VectorDrawing.Item> items = new ArrayList<>();
+        /** Closed groups, and where the open ones start (innermost last). */
+        private final List<VectorDrawing.Group> groups = new ArrayList<>();
+        private final java.util.ArrayDeque<Integer> open = new java.util.ArrayDeque<>();
         private Path2D.Double path;
         private VectorDrawing.Fill fill;
         private VectorDrawing.Pen pen;
@@ -220,6 +226,21 @@ public final class CcxDecoder {
         @Override public void shape(Path2D path, VectorDrawing.Fill fill, VectorDrawing.Pen pen) { items.add(new VectorDrawing.Item(path, fill, pen)); }
         @Override public Rectangle2D contentBounds() {
             return shown(items.size(), i -> hull(items.get(i).path()), i -> items.get(i).path(), i -> items.get(i).pen());
+        }
+        @Override public void beginGroup() { open.push(items.size()); }
+        @Override public void endGroup() {
+            if (open.isEmpty()) return;   // an end without a start: ignored
+            int from = open.pop();
+            if (items.size() > from) groups.add(new VectorDrawing.Group(from, items.size()));
+        }
+
+        /** The drawing so far, its groups included (any still open end with the last item). */
+        VectorDrawing drawing(Rectangle2D bounds) {
+            while (!open.isEmpty()) endGroup();
+            // outer before inner where two start together, as the writers open them
+            List<VectorDrawing.Group> g = new ArrayList<>(groups);
+            g.sort(java.util.Comparator.comparingInt(VectorDrawing.Group::from).thenComparing(x -> -x.to()));
+            return new VectorDrawing(bounds, items, g);
         }
     }
 
@@ -613,7 +634,7 @@ public final class CcxDecoder {
         try (Scratch s = new Scratch(false)) {
             PathSink sink = new PathSink();
             Rectangle2D bounds = decode(d, d.length, s, sink, text);
-            return new VectorDrawing(bounds, sink.items);
+            return sink.drawing(bounds);
         }
     }
 
@@ -836,7 +857,7 @@ public final class CcxDecoder {
             try {
                 PathSink inner = procArt(id, depth);
                 Rectangle2D u = inner == null ? null : inner.contentBounds();
-                return u == null ? null : new VectorDrawing(u, inner.items);
+                return u == null ? null : inner.drawing(u);
             } catch (RuntimeException e) {
                 return null;
             }
@@ -868,7 +889,7 @@ public final class CcxDecoder {
                 if (type == 10) {
                     if (src == null || src.getWidth() <= 0 || src.getHeight() <= 0) return null;
                     PathSink art = procArt(id, depth);
-                    return art == null || art.items.isEmpty() ? null : new VectorDrawing.Tile(null, new VectorDrawing(src, art.items), src, w, h, ox, oy);
+                    return art == null || art.items.isEmpty() ? null : new VectorDrawing.Tile(null, art.drawing(src), src, w, h, ox, oy);
                 }
                 int p = at(files, id);
                 if (p < 0) return null;
@@ -910,11 +931,17 @@ public final class CcxDecoder {
                 if (pageBox[0] == null) pageBox[0] = box(x1, -y1, x2, -y2);
             } else if (code == -67) {
                 polyCurve(c, p + hdr, end, sink, depth);
+            } else if (code == -13) {
+                sink.beginGroup();
+            } else if (code == -14) {
+                sink.endGroup();
             } else if (code == -72) {
                 text = textGroup(c, p + hdr, end, depth);
+                sink.beginGroup();   // a text object is one object: its letters are kept together
             } else if (code == -73) {
                 text = null;
                 c.flushText();   // each text object read on its own (a shadow copy must not interleave with its text)
+                sink.endGroup();
             } else if (code == -85 && text != null) {
                 text.style(page, p + hdr, end);
             } else if (code == -65 && text != null) {

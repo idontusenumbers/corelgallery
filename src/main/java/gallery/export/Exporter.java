@@ -149,7 +149,7 @@ public final class Exporter {
         Rectangle2D b = v.bounds();
         double s = size / Math.max(b.getWidth(), b.getHeight());
         StringBuilder defs = new StringBuilder(), body = new StringBuilder();
-        svgItems(v.items(), defs, body, new int[1]);
+        svgItems(v, defs, body, new int[1]);
         return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
                 + "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"" + num(b.getWidth() * s) + "\" height=\"" + num(b.getHeight() * s)
                 + "\" viewBox=\"" + num(b.getX()) + " " + num(b.getY()) + " " + num(b.getWidth()) + " " + num(b.getHeight()) + "\">\n"
@@ -157,89 +157,99 @@ public final class Exporter {
                 + body + "</svg>\n";
     }
 
-    /** SVG elements for {@code items} into {@code body}; gradients, patterns and clip paths into {@code defs}, ids from gid[0]. */
-    private static void svgItems(List<VectorDrawing.Item> items, StringBuilder defs, StringBuilder body, int[] gid) {
-        for (VectorDrawing.Item it : items) {
-            if (it.picture() != null) {
-                // the bitmap as lossless PNG data, placed by its transform
-                VectorDrawing.Picture pic = it.picture();
-                String data = pngData(pic.image());
-                body.append("<image width=\"").append(pic.image().getWidth()).append("\" height=\"").append(pic.image().getHeight())
-                        .append("\" preserveAspectRatio=\"none\" transform=\"matrix(").append(matrix(pic.toModel()))
-                        .append(")\" href=\"").append(data).append("\" xlink:href=\"").append(data).append("\"/>\n");
-                continue;
-            }
-            if (it.clip() != null) {
-                // a PowerClip: the contents in a group clipped to the container
-                String id = "c" + (++gid[0]);
-                defs.append("<clipPath id=\"").append(id).append("\"><path d=\"").append(svgPath(it.clip().path()))
-                        .append("\" clip-rule=\"evenodd\"/></clipPath>\n");
-                body.append("<g clip-path=\"url(#").append(id).append(")\">\n");
-                svgItems(it.clip().contents().items(), defs, body, gid);
-                body.append("</g>\n");
-                continue;
-            }
-            VectorDrawing.Fill f = it.fill();
-            String fillAttr = "none", conical = null;
-            if (f.kind() == VectorDrawing.Fill.Kind.SOLID) {
-                fillAttr = hex(f.rgb());
-                if (f.opacity() < 1) fillAttr += "\" fill-opacity=\"" + exact(Math.max(0, f.opacity()));   // a lens
-            } else if (f.kind() == VectorDrawing.Fill.Kind.PATTERN) {
-                String id = "p" + (++gid[0]);
-                defs.append(svgPattern(id, f.tile(), f.tile().anchor(f.boxFor(it.path())), defs, gid));
-                fillAttr = "url(#" + id + ")";
-            } else if (f.kind() != VectorDrawing.Fill.Kind.NONE) {
-                List<VectorDrawing.Stop> st = VectorDrawing.normalizedStops(f);
-                Rectangle2D pb = f.boxFor(it.path());
-                if (st.size() < 2) {
-                    fillAttr = hex(st.isEmpty() ? f.rgb() : st.get(0).rgb());
-                } else {
-                    String id = "g" + (++gid[0]);
-                    if (f.isBanded()) {
-                        // no conical gradient in SVG: wedges clipped to the shape
-                        defs.append("<clipPath id=\"").append(id).append("\"><path d=\"").append(svgPath(it.path()))
-                                .append("\" clip-rule=\"").append(nonZero(it.path()) ? "nonzero" : "evenodd").append("\"/></clipPath>\n");
-                        StringBuilder g = new StringBuilder("<g clip-path=\"url(#").append(id).append(")\">\n");
-                        for (Wedge w : bandShapes(f, pb))
-                            g.append("<path d=\"").append(svgPath(w.path())).append("\" fill=\"").append(hex(w.rgb())).append("\"/>\n");
-                        conical = g.append("</g>\n").toString();
-                    } else if (f.kind() == VectorDrawing.Fill.Kind.RADIAL) {
-                        double[] c = VectorDrawing.radialCircle(f, pb);
-                        defs.append("<radialGradient id=\"").append(id).append("\" gradientUnits=\"userSpaceOnUse\" cx=\"")
-                                .append(num(c[0])).append("\" cy=\"").append(num(c[1])).append("\" r=\"").append(num(c[2])).append("\">");
-                        // Corel's first stop is the outer edge; SVG's is the centre
-                        for (int i = st.size() - 1; i >= 0; i--)
-                            defs.append("<stop offset=\"").append(num((1 - st.get(i).pos()) * 100)).append("%\" stop-color=\"")
-                                    .append(hex(st.get(i).rgb())).append("\"/>");
-                        defs.append("</radialGradient>\n");
-                    } else {
-                        double[] a = VectorDrawing.linearAxis(f, pb);
-                        defs.append("<linearGradient id=\"").append(id).append("\" gradientUnits=\"userSpaceOnUse\" x1=\"")
-                                .append(num(a[0])).append("\" y1=\"").append(num(a[1])).append("\" x2=\"")
-                                .append(num(a[2])).append("\" y2=\"").append(num(a[3])).append("\">");
-                        for (VectorDrawing.Stop sp : st)
-                            defs.append("<stop offset=\"").append(num(sp.pos() * 100)).append("%\" stop-color=\"")
-                                    .append(hex(sp.rgb())).append("\"/>");
-                        defs.append("</linearGradient>\n");
-                    }
-                    fillAttr = "url(#" + id + ")";
-                }
-            }
-            String d = svgPath(it.path());
-            VectorDrawing.Pen pen = it.pen();
-            // an outline behind its fill, or a calligraphic one (the area its nib sweeps, filled), is its own element
-            boolean apart = pen != null && (pen.behind() || pen.calligraphic() || conical != null);
-            String strokeAttrs = pen == null || apart ? "" : svgStroke(pen);
-            String outline = apart ? svgOutline(pen, it.path(), d) : "";
-            if (pen != null && pen.behind()) { body.append(outline); outline = ""; }
-            if (conical != null) {
-                body.append(conical).append(outline);
-                continue;
-            }
-            body.append("<path d=\"").append(d).append("\" fill=\"").append(fillAttr).append('"');
-            if (f.kind() != VectorDrawing.Fill.Kind.NONE && !nonZero(it.path())) body.append(" fill-rule=\"evenodd\"");
-            body.append(strokeAttrs).append("/>\n").append(outline);
+    /**
+     * SVG elements for {@code v}'s items into {@code body}, each of CorelDRAW's groups as a {@code <g>}; gradients,
+     * patterns and clip paths into {@code defs}, ids from gid[0].
+     */
+    private static void svgItems(VectorDrawing v, StringBuilder defs, StringBuilder body, int[] gid) {
+        List<VectorDrawing.Item> items = v.items();
+        for (int i = 0; i < items.size(); i++) {
+            for (int k = v.groupsOpening(i); k > 0; k--) body.append("<g>\n");
+            svgItem(items.get(i), defs, body, gid);
+            for (int k = v.groupsClosing(i); k > 0; k--) body.append("</g>\n");
         }
+    }
+
+    private static void svgItem(VectorDrawing.Item it, StringBuilder defs, StringBuilder body, int[] gid) {
+        if (it.picture() != null) {
+            // the bitmap as lossless PNG data, placed by its transform
+            VectorDrawing.Picture pic = it.picture();
+            String data = pngData(pic.image());
+            body.append("<image width=\"").append(pic.image().getWidth()).append("\" height=\"").append(pic.image().getHeight())
+                    .append("\" preserveAspectRatio=\"none\" transform=\"matrix(").append(matrix(pic.toModel()))
+                    .append(")\" href=\"").append(data).append("\" xlink:href=\"").append(data).append("\"/>\n");
+            return;
+        }
+        if (it.clip() != null) {
+            // a PowerClip: the contents in a group clipped to the container
+            String id = "c" + (++gid[0]);
+            defs.append("<clipPath id=\"").append(id).append("\"><path d=\"").append(svgPath(it.clip().path()))
+                    .append("\" clip-rule=\"evenodd\"/></clipPath>\n");
+            body.append("<g clip-path=\"url(#").append(id).append(")\">\n");
+            svgItems(it.clip().contents(), defs, body, gid);
+            body.append("</g>\n");
+            return;
+        }
+        VectorDrawing.Fill f = it.fill();
+        String fillAttr = "none", conical = null;
+        if (f.kind() == VectorDrawing.Fill.Kind.SOLID) {
+            fillAttr = hex(f.rgb());
+            if (f.opacity() < 1) fillAttr += "\" fill-opacity=\"" + exact(Math.max(0, f.opacity()));   // a lens
+        } else if (f.kind() == VectorDrawing.Fill.Kind.PATTERN) {
+            String id = "p" + (++gid[0]);
+            defs.append(svgPattern(id, f.tile(), f.tile().anchor(f.boxFor(it.path())), defs, gid));
+            fillAttr = "url(#" + id + ")";
+        } else if (f.kind() != VectorDrawing.Fill.Kind.NONE) {
+            List<VectorDrawing.Stop> st = VectorDrawing.normalizedStops(f);
+            Rectangle2D pb = f.boxFor(it.path());
+            if (st.size() < 2) {
+                fillAttr = hex(st.isEmpty() ? f.rgb() : st.get(0).rgb());
+            } else {
+                String id = "g" + (++gid[0]);
+                if (f.isBanded()) {
+                    // no conical gradient in SVG: wedges clipped to the shape
+                    defs.append("<clipPath id=\"").append(id).append("\"><path d=\"").append(svgPath(it.path()))
+                            .append("\" clip-rule=\"").append(nonZero(it.path()) ? "nonzero" : "evenodd").append("\"/></clipPath>\n");
+                    StringBuilder g = new StringBuilder("<g clip-path=\"url(#").append(id).append(")\">\n");
+                    for (Wedge w : bandShapes(f, pb))
+                        g.append("<path d=\"").append(svgPath(w.path())).append("\" fill=\"").append(hex(w.rgb())).append("\"/>\n");
+                    conical = g.append("</g>\n").toString();
+                } else if (f.kind() == VectorDrawing.Fill.Kind.RADIAL) {
+                    double[] c = VectorDrawing.radialCircle(f, pb);
+                    defs.append("<radialGradient id=\"").append(id).append("\" gradientUnits=\"userSpaceOnUse\" cx=\"")
+                            .append(num(c[0])).append("\" cy=\"").append(num(c[1])).append("\" r=\"").append(num(c[2])).append("\">");
+                    // Corel's first stop is the outer edge; SVG's is the centre
+                    for (int i = st.size() - 1; i >= 0; i--)
+                        defs.append("<stop offset=\"").append(num((1 - st.get(i).pos()) * 100)).append("%\" stop-color=\"")
+                                .append(hex(st.get(i).rgb())).append("\"/>");
+                    defs.append("</radialGradient>\n");
+                } else {
+                    double[] a = VectorDrawing.linearAxis(f, pb);
+                    defs.append("<linearGradient id=\"").append(id).append("\" gradientUnits=\"userSpaceOnUse\" x1=\"")
+                            .append(num(a[0])).append("\" y1=\"").append(num(a[1])).append("\" x2=\"")
+                            .append(num(a[2])).append("\" y2=\"").append(num(a[3])).append("\">");
+                    for (VectorDrawing.Stop sp : st)
+                        defs.append("<stop offset=\"").append(num(sp.pos() * 100)).append("%\" stop-color=\"")
+                                .append(hex(sp.rgb())).append("\"/>");
+                    defs.append("</linearGradient>\n");
+                }
+                fillAttr = "url(#" + id + ")";
+            }
+        }
+        String d = svgPath(it.path());
+        VectorDrawing.Pen pen = it.pen();
+        // an outline behind its fill, or a calligraphic one (the area its nib sweeps, filled), is its own element
+        boolean apart = pen != null && (pen.behind() || pen.calligraphic() || conical != null);
+        String strokeAttrs = pen == null || apart ? "" : svgStroke(pen);
+        String outline = apart ? svgOutline(pen, it.path(), d) : "";
+        if (pen != null && pen.behind()) { body.append(outline); outline = ""; }
+        if (conical != null) {
+            body.append(conical).append(outline);
+            return;
+        }
+        body.append("<path d=\"").append(d).append("\" fill=\"").append(fillAttr).append('"');
+        if (f.kind() != VectorDrawing.Fill.Kind.NONE && !nonZero(it.path())) body.append(" fill-rule=\"evenodd\"");
+        body.append(strokeAttrs).append("/>\n").append(outline);
     }
 
     /** The SVG stroke attributes for {@code pen} (not calligraphic). */
@@ -299,7 +309,7 @@ public final class Exporter {
                     .append("\" preserveAspectRatio=\"none\" href=\"").append(data).append("\" xlink:href=\"").append(data).append("\"/>");
         } else {
             StringBuilder inner = new StringBuilder();
-            svgItems(t.art().items(), defs, inner, gid);
+            svgItems(t.art(), defs, inner, gid);
             Rectangle2D src = t.source();
             sb.append("<svg width=\"").append(num(a.getWidth())).append("\" height=\"").append(num(a.getHeight())).append("\" viewBox=\"")
                     .append(num(src.getX())).append(' ').append(num(src.getY())).append(' ').append(num(src.getWidth())).append(' ').append(num(src.getHeight()))
@@ -505,8 +515,9 @@ public final class Exporter {
                 .append(exact(-b.getX() * s)).append(' ').append(exact((b.getY() + b.getHeight()) * s)).append(" cm\n");
         content.append(num(VectorDrawing.Pen.MITER_LIMIT)).append(" M\n");
         List<VectorDrawing.Picture> pictures = new ArrayList<>();
-        List<Object[]> patterns = new ArrayList<>();   // {Tile, anchor}
-        pdfItems(v.items(), content, shadings, pictures, patterns);
+        List<Object[]> patterns = new ArrayList<>();   // {Tile, anchor, used inside a group's form}
+        List<String> forms = new ArrayList<>();          // the groups' operators
+        pdfItems(v, content, shadings, pictures, patterns, forms, false);
         content.append("Q\n");
 
         byte[] stream = deflate(content.toString().getBytes(StandardCharsets.ISO_8859_1));
@@ -523,13 +534,12 @@ public final class Exporter {
         // pictures: RGB samples (and an alpha soft mask when any pixel is not opaque), Flate compressed, lossless
         List<byte[]> pictureObjects = new ArrayList<>();
         int nextObj = 5 + shadings.size();
-        if (!pictures.isEmpty()) res.append(" /XObject << ");
+        StringBuilder xobjects = new StringBuilder();   // pictures, then the groups (once numbered)
         for (int i = 0; i < pictures.size(); i++) {
             int[] nums = pdfImageObjects(pictures.get(i).image(), pictureObjects, nextObj);
             nextObj = nums[1];
-            res.append("/Im").append(i + 1).append(' ').append(nums[0]).append(" 0 R ");
+            xobjects.append("/Im").append(i + 1).append(' ').append(nums[0]).append(" 0 R ");
         }
-        if (!pictures.isEmpty()) res.append(">>");
         // patterns: tiling patterns whose cell draws the tile (in drawing units, y down); the matrix maps it to the page
         if (!patterns.isEmpty()) {
             AffineTransform page = new AffineTransform(s, 0, 0, -s, -b.getX() * s, (b.getY() + b.getHeight()) * s);
@@ -556,7 +566,8 @@ public final class Exporter {
                     nextObj = nums[1];
                     xres.append("/T").append(k + 1).append(' ').append(nums[0]).append(" 0 R ");
                 }
-                AffineTransform pm = new AffineTransform(page);
+                // a pattern's matrix maps to the space of the content using it: a group's form is in drawing units
+                AffineTransform pm = Boolean.TRUE.equals(patterns.get(i)[2]) ? new AffineTransform() : new AffineTransform(page);
                 pm.translate(a.getX(), a.getY());
                 byte[] cellData = deflate(cell.getBytes(StandardCharsets.ISO_8859_1));
                 pictureObjects.add(streamObject("<< /Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 " + exact(a.getWidth())
@@ -568,17 +579,40 @@ public final class Exporter {
         }
         // graphics states for partly transparent fills (lenses), named /A<alpha> in the content
         java.util.TreeSet<String> alphas = new java.util.TreeSet<>();
-        java.util.regex.Matcher am = java.util.regex.Pattern.compile("/A([0-9_]+) gs").matcher(content);
-        while (am.find()) alphas.add(am.group(1));
+        for (CharSequence ops : forms.isEmpty() ? List.<CharSequence>of(content) : concat(content, forms)) {
+            java.util.regex.Matcher am = java.util.regex.Pattern.compile("/A([0-9_]+) gs").matcher(ops);
+            while (am.find()) alphas.add(am.group(1));
+        }
         if (!alphas.isEmpty()) {
             res.append(" /ExtGState << ");
             for (String a : alphas) res.append("/A").append(a).append(" << /ca ").append(a.replace('_', '.')).append(" >> ");
             res.append(">>");
         }
+        // groups: form XObjects sharing the page's resources (one dictionary object, which lists them too)
+        String resources = "<< " + res + " >>";
+        if (!forms.isEmpty()) {
+            int resObj = nextObj + forms.size();
+            Rectangle2D fb = b.getBounds2D();   // a box holding everything: forms clip to theirs
+            double grow = Math.max(fb.getWidth(), fb.getHeight());
+            fb.setRect(fb.getX() - grow, fb.getY() - grow, fb.getWidth() + 2 * grow, fb.getHeight() + 2 * grow);
+            for (int i = 0; i < forms.size(); i++) {
+                byte[] data = deflate(forms.get(i).getBytes(StandardCharsets.ISO_8859_1));
+                pictureObjects.add(streamObject("<< /Type /XObject /Subtype /Form /BBox [" + num(fb.getMinX()) + " " + num(fb.getMinY()) + " "
+                        + num(fb.getMaxX()) + " " + num(fb.getMaxY()) + "] /Resources " + resObj + " 0 R /Filter /FlateDecode /Length "
+                        + data.length + " >>", data));
+                xobjects.append("/F").append(i + 1).append(' ').append(nextObj++).append(" 0 R ");
+            }
+            res.append(" /XObject << ").append(xobjects).append(">>");
+            pictureObjects.add(("<< " + res + " >>").getBytes(StandardCharsets.ISO_8859_1));
+            resources = (nextObj++) + " 0 R";
+        } else if (xobjects.length() > 0) {
+            res.append(" /XObject << ").append(xobjects).append(">>");
+            resources = "<< " + res + " >>";
+        }
         writeObj(out, offsets, "<< /Type /Catalog /Pages 2 0 R >>");
         writeObj(out, offsets, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
         writeObj(out, offsets, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 " + num(pw) + " " + num(ph)
-                + "] /Contents 4 0 R /Resources << " + res + " >> >>");
+                + "] /Contents 4 0 R /Resources " + resources + " >>");
         offsets.add(out.size());
         out.write(("4 0 obj\n<< /Length " + stream.length + " /Filter /FlateDecode >>\nstream\n").getBytes(StandardCharsets.ISO_8859_1));
         out.write(stream);
@@ -599,49 +633,76 @@ public final class Exporter {
     }
 
     /** Content stream operators for {@code items}; shadings, pictures and patterns they use are collected for the resources. */
-    private static void pdfItems(List<VectorDrawing.Item> items, StringBuilder content, List<String> shadings,
-                                 List<VectorDrawing.Picture> pictures, List<Object[]> patterns) {
-        for (VectorDrawing.Item it : items) {
-            if (it.clip() != null) {   // a PowerClip: clip to the container, draw the contents
-                content.append("q\n").append(pdfPath(it.clip().path(), false)).append("W* n\n");
-                pdfItems(it.clip().contents().items(), content, shadings, pictures, patterns);
-                content.append("Q\n");
-                continue;
+    /**
+     * Content stream operators for {@code v}'s items; shadings, pictures and patterns they use are collected for the
+     * resources.  Each of CorelDRAW's groups becomes a form XObject ({@code forms}, its operators; drawn as /F<n>):
+     * PDF's own group, which editors open as one (Inkscape does).
+     */
+    private static void pdfItems(VectorDrawing v, StringBuilder content, List<String> shadings,
+                                 List<VectorDrawing.Picture> pictures, List<Object[]> patterns, List<String> forms, boolean inForm) {
+        java.util.ArrayDeque<StringBuilder> outer = new java.util.ArrayDeque<>();
+        StringBuilder out = content;
+        List<VectorDrawing.Item> items = v.items();
+        for (int i = 0; i < items.size(); i++) {
+            for (int k = v.groupsOpening(i); k > 0; k--) { outer.push(out); out = new StringBuilder(); }
+            pdfItem(items.get(i), out, shadings, pictures, patterns, forms, inForm || !outer.isEmpty());
+            for (int k = v.groupsClosing(i); k > 0; k--) {
+                forms.add(out.toString());
+                out = outer.pop();
+                out.append("/F").append(forms.size()).append(" Do\n");
             }
-            if (it.picture() != null) {
-                pictures.add(it.picture());
-                content.append("q\n").append(matrix(unitToModel(it.picture()))).append(" cm\n/Im").append(pictures.size()).append(" Do\nQ\n");
-                continue;
-            }
-            String path = pdfPath(it.path(), false);
-            String fillOp = nonZero(it.path()) ? "f\n" : "f*\n", clipOp = nonZero(it.path()) ? "W n\n" : "W* n\n";
-            VectorDrawing.Fill f = it.fill();
-            VectorDrawing.Pen pen = it.pen();
-            String strokeOps = strokeOps(pen, it.path(), path, false);
-            boolean behind = pen != null && pen.behind();
-            if (behind) content.append(strokeOps);
-            if (f.kind() != VectorDrawing.Fill.Kind.NONE) {
-                if (f.kind() == VectorDrawing.Fill.Kind.PATTERN) {
-                    patterns.add(new Object[]{f.tile(), f.tile().anchor(f.boxFor(it.path()))});
-                    content.append("/Pattern cs /P").append(patterns.size()).append(" scn\n").append(path).append(fillOp);
-                } else if (isGradient(f) && f.isBanded()) {
-                    content.append("q\n").append(path).append(clipOp);
-                    for (Wedge w : bandShapes(f, f.boxFor(it.path())))
-                        content.append(rgb01(w.rgb())).append(" rg\n").append(pdfPath(w.path(), false)).append("f\n");
-                    content.append("Q\n");
-                } else if (isGradient(f)) {
-                    shadings.add(shadingDict(f, f.boxFor(it.path()), false));
-                    content.append("q\n").append(path).append(clipOp).append("/Sh").append(shadings.size()).append(" sh\nQ\n");
-                } else if (f.kind() == VectorDrawing.Fill.Kind.SOLID && f.opacity() < 1) {
-                    // a lens: the fill partly transparent, through a graphics state named after its alpha
-                    String a = exact(Math.max(0, f.opacity()));
-                    content.append("q /A").append(a.replace('.', '_')).append(" gs ").append(rgb01(f.rgb())).append(" rg\n").append(path).append(fillOp).append("Q\n");
-                } else {
-                    content.append(rgb01(flatColour(f))).append(" rg\n").append(path).append(fillOp);
-                }
-            }
-            if (!behind) content.append(strokeOps);
         }
+    }
+
+    /** One item's operators; {@code inForm}: they go in a group's form XObject (whose space is the drawing's, not the page's). */
+    private static void pdfItem(VectorDrawing.Item it, StringBuilder content, List<String> shadings,
+                                List<VectorDrawing.Picture> pictures, List<Object[]> patterns, List<String> forms, boolean inForm) {
+        if (it.clip() != null) {   // a PowerClip: clip to the container, draw the contents
+            content.append("q\n").append(pdfPath(it.clip().path(), false)).append("W* n\n");
+            pdfItems(it.clip().contents(), content, shadings, pictures, patterns, forms, inForm);
+            content.append("Q\n");
+            return;
+        }
+        if (it.picture() != null) {
+            pictures.add(it.picture());
+            content.append("q\n").append(matrix(unitToModel(it.picture()))).append(" cm\n/Im").append(pictures.size()).append(" Do\nQ\n");
+            return;
+        }
+        String path = pdfPath(it.path(), false);
+        String fillOp = nonZero(it.path()) ? "f\n" : "f*\n", clipOp = nonZero(it.path()) ? "W n\n" : "W* n\n";
+        VectorDrawing.Fill f = it.fill();
+        VectorDrawing.Pen pen = it.pen();
+        String strokeOps = strokeOps(pen, it.path(), path, false);
+        boolean behind = pen != null && pen.behind();
+        if (behind) content.append(strokeOps);
+        if (f.kind() != VectorDrawing.Fill.Kind.NONE) {
+            if (f.kind() == VectorDrawing.Fill.Kind.PATTERN) {
+                patterns.add(new Object[]{f.tile(), f.tile().anchor(f.boxFor(it.path())), inForm});
+                content.append("/Pattern cs /P").append(patterns.size()).append(" scn\n").append(path).append(fillOp);
+            } else if (isGradient(f) && f.isBanded()) {
+                content.append("q\n").append(path).append(clipOp);
+                for (Wedge w : bandShapes(f, f.boxFor(it.path())))
+                    content.append(rgb01(w.rgb())).append(" rg\n").append(pdfPath(w.path(), false)).append("f\n");
+                content.append("Q\n");
+            } else if (isGradient(f)) {
+                shadings.add(shadingDict(f, f.boxFor(it.path()), false));
+                content.append("q\n").append(path).append(clipOp).append("/Sh").append(shadings.size()).append(" sh\nQ\n");
+            } else if (f.kind() == VectorDrawing.Fill.Kind.SOLID && f.opacity() < 1) {
+                // a lens: the fill partly transparent, through a graphics state named after its alpha
+                String a = exact(Math.max(0, f.opacity()));
+                content.append("q /A").append(a.replace('.', '_')).append(" gs ").append(rgb01(f.rgb())).append(" rg\n").append(path).append(fillOp).append("Q\n");
+            } else {
+                content.append(rgb01(flatColour(f))).append(" rg\n").append(path).append(fillOp);
+            }
+        }
+        if (!behind) content.append(strokeOps);
+    }
+
+    private static List<CharSequence> concat(CharSequence first, List<String> rest) {
+        List<CharSequence> all = new ArrayList<>();
+        all.add(first);
+        all.addAll(rest);
+        return all;
     }
 
     /**

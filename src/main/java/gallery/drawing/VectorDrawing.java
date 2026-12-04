@@ -199,17 +199,45 @@ public final class VectorDrawing implements Drawing {
         public static Item of(Clip c) { return new Item(c.path(), Fill.NONE, null, null, c); }
     }
 
+    /**
+     * A group of objects as CorelDRAW grouped them: items {@code from} (inclusive) to {@code to} (exclusive).  Groups
+     * nest (a group inside another lies within its range) and never partly overlap.  Drawing ignores them; exports
+     * that can hold groups keep them.
+     */
+    public record Group(int from, int to) {}
+
     private final Rectangle2D bounds;
     private final List<Item> items;
+    private final List<Group> groups;
+    /** How many groups open before item i, and close after item i (indexed by i). */
+    private final int[] opening, closing;
 
-    public VectorDrawing(Rectangle2D bounds, List<Item> items) {
+    public VectorDrawing(Rectangle2D bounds, List<Item> items) { this(bounds, items, List.of()); }
+
+    public VectorDrawing(Rectangle2D bounds, List<Item> items, List<Group> groups) {
         this.bounds = bounds;
         this.items = List.copyOf(items);
+        List<Group> ok = new ArrayList<>();
+        for (Group g : groups) if (g.from() >= 0 && g.to() <= this.items.size() && g.from() < g.to()) ok.add(g);
+        this.groups = List.copyOf(ok);
+        int n = this.items.size();
+        opening = new int[n];
+        closing = new int[n];
+        for (Group g : this.groups) {
+            opening[g.from()]++;
+            closing[g.to() - 1]++;
+        }
     }
 
     @Override public Rectangle2D bounds() { return bounds; }
     @Override public VectorDrawing asVector() { return this; }
     public List<Item> items() { return items; }
+    /** The drawing's groups (see {@link Group}), outer before inner where they start together. */
+    public List<Group> groups() { return groups; }
+    /** How many groups start at item {@code i}: an export opens that many groups before writing it. */
+    public int groupsOpening(int i) { return opening[i]; }
+    /** How many groups end with item {@code i}: an export closes that many after writing it. */
+    public int groupsClosing(int i) { return closing[i]; }
 
     private static final Color[] COLORS = new Color[4096];   // recently used colours (immutable: sharing is safe)
 
