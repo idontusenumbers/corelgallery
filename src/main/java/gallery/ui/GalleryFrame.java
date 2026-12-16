@@ -94,6 +94,7 @@ public final class GalleryFrame extends JFrame {
         this.thumbs = new ThumbnailCache(catalog, THUMB_DEFAULT, SwingUtilities::invokeLater, this::repaintCell);
         setDefaultCloseOperation(EXIT_ON_CLOSE);
         setSize(1200, 800);
+        AppIcon.apply(this);
         setLocationRelativeTo(null);
 
         filterBox.setSelectedItem(Catalog.Filter.VECTOR);
@@ -1102,16 +1103,6 @@ public final class GalleryFrame extends JFrame {
         runScan("Scanning…", log -> catalog.addPath(p, log));
     }
 
-    /** Corel Gallery's own icon from disc 1 for the Dock and window, read in the background (cached after the first time). */
-    public void loadAppIcon() {
-        new SwingWorker<BufferedImage, Void>() {
-            protected BufferedImage doInBackground() { return AppIcon.load(catalog); }
-            protected void done() {
-                try { AppIcon.apply(get(), GalleryFrame.this); } catch (Exception ignored) {}
-            }
-        }.execute();
-    }
-
     private void rebuildIndexes() {
         if (catalog.isEmpty()) {
             JOptionPane.showMessageDialog(this, "No discs have been added yet.", "Rebuild Indexes", JOptionPane.INFORMATION_MESSAGE);
@@ -1147,7 +1138,6 @@ public final class GalleryFrame extends JFrame {
                 rebuildTree();
                 runSearch();
                 startDuplicateScan();
-                loadAppIcon();   // disc 1 may just have been added
             }
         }.execute();
         dlg.setVisible(true);

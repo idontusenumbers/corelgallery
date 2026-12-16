@@ -71,14 +71,14 @@ Last updated 2026-11-17. Development notes: design decisions, measurements and k
   - `gallery.export`: `Exporter` (SVG/PDF/EPS/AI/PNG/original; `Exporter.render` makes a transparent ARGB image),
     `WmfWriter` (WMF).
   - `gallery.ui`: `GalleryFrame` (all UI), `ThumbnailCache`, `AppIcon`.  `gallery.Main` is the entry point.
-  Only the members other packages need were made public (loadAppIcon, GifReader + read, AnimatedImage constructor,
+  Only the members other packages need were made public (GifReader + read, AnimatedImage constructor,
   VectorDrawing.paint, CcxDecoder.decodeCompact, CompactDrawing).
 - Cache policy: never keep code to read caches written by older versions. When a change makes caches incompatible,
   bump the version (`Duplicates.VERSION` for dupes.ser, currently 12) and let them rebuild; the other .ser files have
   no version and are simply discarded when they fail to deserialize (`Catalog.load()` starts over, so the discs have
   to be added again). The package split made the existing caches unreadable on purpose.
 - Caches in ~/.corelgallery: catalog.ser (sources + file lists), corel.ser (Corel keywords), names.ser + webart.ser
-  (rebuilt together if either is missing), dupes.ser, swi32.dll and icon.png (copied from disc 1, never refreshed by
+  (rebuilt together if either is missing), dupes.ser and swi32.dll (copied from disc 1, never refreshed by
   Rebuild Indexes). The search index itself is rebuilt in memory at every start, so `folder-names.tsv` edits need no cache
   rebuild. Rebuild Indexes rescans every source but keeps entries of sources that can no longer be opened; catalog.ser is
   the only record of which discs were added. Optional user file ~/.corelgallery/keywords.tsv (path-or-filename TAB words).

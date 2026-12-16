@@ -15,6 +15,10 @@ Java 17+ / Swing. One dependency, ONNX Runtime (MIT), for the optional visual ke
 
 (or `./gradlew run`). The Gradle wrapper downloads Gradle itself on first use; only a JDK 17+ is needed.
 
+    ./gradlew dist
+
+builds double-clickable apps with Corel Gallery's own icon into `build/dist`: `macos/Corel Gallery.app` (with its own Java runtime, so nothing else to install; built on macOS only, and not signed, so other Macs need right-click > Open the first time) and `windows/CorelGallery.exe` (the jar wrapped by Launch4j; it needs Java 17+ installed on the Windows machine and offers the download if it is missing). `./gradlew macApp` or `./gradlew windowsExe` builds just one.
+
 1. Choose **Catalog > Add Discs…** and pick the folder with GALLERY1M01–14.iso (scans take a minute per disc; results are cached in ~/.corelgallery).
 2. Type keywords. Corel's own keyword database (disc 1) is used, plus file and folder names: whole or the start of a name (`busin279`, `busin279.ccx`, `nasi13`, `housfurn`), and a term with a `/` matches anywhere in the path (`business/busin`). Terms are ANDed; `-word` excludes; `ext:ccx` filters by type.
    **Search in** (top bar) picks which kinds of keyword a term may match: file name, file path (folders), Corel keywords, text in drawings (map labels, card greetings: `belize`, `anniversary`) and visual keywords. Colours (`purple`, `turquoise`) and style (`line art`, `silhouette`, `border`, `gradient`, `simple`, `detailed`…) are always searched, since a search for one of those words means it. The text, colours and style are read from every drawing in the background after the duplicate check (about 15 s; cached in `~/.corelgallery/pictures.ser`, and worked out again whenever the app's drawing code changes). Visual keywords are worked out in the background from startup, after the text, colours and style: the first time, the app downloads an image model from Hugging Face (never bundled), then finds the Corel keywords that best describe each picture, drawings and photos alike, with a progress bar in the status bar. It picks the fastest model this computer can run:

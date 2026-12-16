@@ -16,7 +16,6 @@ public final class Main {
             gallery.codec.CcxDecoder.setFonts(new gallery.catalog.DiscFonts(catalog));   // text in clipart uses the discs' fonts
             GalleryFrame frame = new GalleryFrame(catalog);
             frame.setVisible(true);
-            frame.loadAppIcon();
         });
     }
 }
