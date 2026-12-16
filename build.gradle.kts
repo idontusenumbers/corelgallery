@@ -4,7 +4,7 @@ plugins {
 }
 
 group = "gallery"
-version = "2.0"
+version = "2.1"
 
 repositories {
     mavenCentral()
@@ -111,25 +111,26 @@ tasks.jar {
 
 // ------------------------------------------------------------------ distribution
 // ./gradlew dist builds both into build/dist: macos/Corel Gallery.app (jpackage, with its own Java runtime; macOS only)
-// and windows/CorelGallery.exe (Launch4j: the jar wrapped in an .exe, using an installed Java 17+). Both carry
-// Corel Gallery's own icon from Gallery.exe on disc 1: src/dist/CorelGallery.ico, and icon-32.png for the .icns.
+// and windows/CorelGallery.exe (Launch4j: the jar wrapped in an .exe, using an installed Java 17+). Their icons are made
+// from the app's own icon, src/main/resources/gallery/ui/icon.png.
 
 val appName = "Corel Gallery"
 val distDir = layout.buildDirectory.dir("dist")
 val isMac = System.getProperty("os.name").startsWith("Mac")
 
-/** The .icns for the Mac app, from the disc's 16 and 32 px icons (gallery.tools.MacIcon writes the iconset). */
-val macIconset = tasks.register<JavaExec>("macIconset") {
-    val dir = layout.buildDirectory.dir("tmp/macIcon/CorelGallery.iconset")
-    toolTask("MacIcon", dir.get().asFile.path)
+/** The Mac .iconset and the Windows .ico, made from icon.png by gallery.tools.AppIcons. */
+val iconDir = layout.buildDirectory.dir("tmp/appIcons")
+val appIcons = tasks.register<JavaExec>("appIcons") {
+    val dir = iconDir
+    toolTask("AppIcons", dir.get().dir("CorelGallery.iconset").asFile.path, dir.get().file("CorelGallery.ico").asFile.path)
     group = null
     inputs.files(sourceSets.main.get().resources)
     outputs.dir(dir)
     doFirst { dir.get().asFile.deleteRecursively() }
 }
 val macIcon = tasks.register<Exec>("macIcon") {
-    dependsOn(macIconset)
-    val dir = layout.buildDirectory.dir("tmp/macIcon/CorelGallery.iconset")
+    dependsOn(appIcons)
+    val dir = iconDir.map { it.dir("CorelGallery.iconset") }
     val icns = layout.buildDirectory.file("tmp/macIcon/CorelGallery.icns")
     val enabled = isMac
     inputs.dir(dir)
@@ -172,7 +173,7 @@ launch4j {
     outputDir = "dist/windows"   // relative to build
     outfile = "CorelGallery.exe"
     mainClassName = "gallery.Main"
-    icon = layout.projectDirectory.file("src/dist/CorelGallery.ico").asFile.path
+    icon = iconDir.get().file("CorelGallery.ico").asFile.path   // made by appIcons
     headerType = "gui"
     jarFiles = files(tasks.jar)
     copyConfigurable = emptyList<Any>()   // the jar already holds its dependencies
@@ -192,6 +193,7 @@ val windowsExe = tasks.register("windowsExe") {
     description = "Builds build/dist/windows/CorelGallery.exe (needs Java 17+ installed on the Windows machine)"
     dependsOn(tasks.named("createExe"))
 }
+tasks.named("createExe") { dependsOn(appIcons) }
 
 tasks.register("dist") {
     group = "distribution"

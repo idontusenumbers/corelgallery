@@ -17,9 +17,9 @@ Java 17+ / Swing. One dependency, ONNX Runtime (MIT), for the optional visual ke
 
     ./gradlew dist
 
-builds double-clickable apps with Corel Gallery's own icon into `build/dist`: `macos/Corel Gallery.app` (with its own Java runtime, so nothing else to install; built on macOS only, and not signed, so other Macs need right-click > Open the first time) and `windows/CorelGallery.exe` (the jar wrapped by Launch4j; it needs Java 17+ installed on the Windows machine and offers the download if it is missing). `./gradlew macApp` or `./gradlew windowsExe` builds just one.
+builds double-clickable apps into `build/dist`, with the app icon made from `src/main/resources/gallery/ui/icon.png`: `macos/Corel Gallery.app` (with its own Java runtime, so nothing else to install; built on macOS only, and not signed, so other Macs need right-click > Open the first time) and `windows/CorelGallery.exe` (the jar wrapped by Launch4j; it needs Java 17+ installed on the Windows machine and offers the download if it is missing). `./gradlew macApp` or `./gradlew windowsExe` builds just one.
 
-GitHub Actions builds both (and the jar) on every push and pull request; pushing a tag such as `v2.1` also publishes them as a GitHub release. Set the same version in `build.gradle.kts` before tagging.
+GitHub Actions builds both (and the jar) on every push and pull request; pushing a tag such as `v2.1` also publishes them as a GitHub release, with the annotated tag's message as the release notes (`git tag -a v2.1 --cleanup=verbatim -F notes.md`; `--cleanup=verbatim` keeps Markdown headings). Set the same version in `build.gradle.kts` before tagging.
 
 1. Choose **Catalog > Add Discs…** and pick the folder with GALLERY1M01–14.iso (scans take a minute per disc; results are cached in ~/.corelgallery).
 2. Type keywords. Corel's own keyword database (disc 1) is used, plus file and folder names: whole or the start of a name (`busin279`, `busin279.ccx`, `nasi13`, `housfurn`), and a term with a `/` matches anywhere in the path (`business/busin`). Terms are ANDed; `-word` excludes; `ext:ccx` filters by type.
@@ -35,12 +35,13 @@ Supported: .ccx/.cmx vectors (own decoder, including text and bitmaps embedded i
 
 **Text in clipart** (about 1,700 files, mostly maps, cards and menus) is drawn with the fonts it names: the Bitstream fonts come from the TrueType files on your discs (indexed once and cached in `~/.corelgallery/fonts.ser`, never bundled), Windows fonts such as Times New Roman or Arial from your system, with a generic serif or sans-serif when neither has the font. Exports contain the text as outlines, so they need no fonts but the text is not editable as text.
 
-**.WI photos.** The WI codec is proprietary (a Summus wavelet format); its only implementation is `Gallery/Programs/swi32.dll` on disc 1.
-`WiNative` is a Java port of that DLL's decoder for the one set of parameters all of Corel's photos use. It takes about 5 ms per photo (80 times faster than
-emulating the DLL), and `./gradlew wiCheckAll` checks it pixel for pixel against the DLL on every photo on the discs (all 60,195 identical). Any other .WI file
-goes to the DLL itself: `X86Vm` is a small pure-Java 32-bit x86 interpreter that runs its decoder (about 0.4 s per photo), so
-no Windows or native code is needed. The DLL is read from your own disc 1 only when such a file turns up (cached as
-`~/.corelgallery/swi32.dll`, or point to a copy with `-Dgallery.swi32=/path/swi32.dll`) and is never bundled.
+**.WI photos** (a proprietary Summus wavelet format) are decoded in Java by `WiNative`, a port of the decoder in Corel's
+`swi32.dll`, so the photos on the discs need nothing else: no DLL, no Windows, no native code. It takes about 5 ms per photo, and
+`./gradlew wiCheckAll` checks it pixel for pixel against the DLL on every photo on the discs (all 60,195 identical).
+The port covers the one set of parameters all of Corel's photos use. Only a .WI file from somewhere else that uses
+other parameters falls back to the DLL itself, run by `X86Vm`, a small pure-Java 32-bit x86 interpreter (about 0.4 s
+per photo). In that case the DLL is read from your own disc 1 (`Gallery/Programs/swi32.dll`, cached as
+`~/.corelgallery/swi32.dll`, or point to a copy with `-Dgallery.swi32=/path/swi32.dll`); it is never bundled.
 
 ## Using it
 - **Tree** (left) has two roots. **Categories**: folders merged across all discs, with counts for the current type filter. Click one to browse it; the search box narrows within it. The **Only in selected category** checkbox (top bar) controls this: checked = search just that folder and its sub-folders, unchecked = search everything. Clicking a folder turns it back on. While you type a search, the tree shows only folders that contain matches (counts are match counts) and expands them; clear the search to get the full tree back. Selecting an item in the grid expands the tree and highlights the folder it lives in (this doesn't change the search scope). **Keywords**: every Corel keyword and visual keyword of the items shown, in folders by first letter, with how many items have each. Spellings of one keyword are merged (case, trailing punctuation, possessives, plurals: "baby", "baby's" and "babies"); plurals the rules get wrong are listed in `src/main/resources/gallery/catalog/keyword-singulars.tsv`. Click one to show just those items (with the search, if any).

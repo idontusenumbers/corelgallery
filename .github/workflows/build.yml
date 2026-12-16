@@ -1,6 +1,7 @@
 # CI: every push to main and every pull request builds the app (and the tools) and keeps the Mac app, the Windows
 # .exe and the jar as downloadable artifacts of the run.
-# CD: pushing a tag such as v2.1 also publishes them as a GitHub release. Set the same version in build.gradle.kts first.
+# CD: pushing a tag such as v2.1 also publishes them as a GitHub release, with the annotated tag's message as its notes
+# (git tag -a v2.1 --cleanup=verbatim -F notes.md). Set the same version in build.gradle.kts first.
 name: Build
 
 on:
@@ -75,4 +76,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: gh release create "$GITHUB_REF_NAME" artifacts/* --title "$GITHUB_REF_NAME" --generate-notes --verify-tag
+        run: |
+          # the notes are the annotated tag's message (a lightweight tag has none, so GitHub's generated notes are used)
+          ref=$(gh api "repos/$GH_REPO/git/ref/tags/$GITHUB_REF_NAME")
+          if [ "$(jq -r .object.type <<<"$ref")" = tag ]; then
+            gh api "repos/$GH_REPO/git/tags/$(jq -r .object.sha <<<"$ref")" --jq .message > notes.md
+            notes=(--notes-file notes.md)
+          else
+            notes=(--generate-notes)
+          fi
+          gh release create "$GITHUB_REF_NAME" artifacts/* --title "$GITHUB_REF_NAME" "${notes[@]}" --verify-tag
