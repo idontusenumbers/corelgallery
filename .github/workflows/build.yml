@@ -1,0 +1,78 @@
+# CI: every push to main and every pull request builds the app (and the tools) and keeps the Mac app, the Windows
+# .exe and the jar as downloadable artifacts of the run.
+# CD: pushing a tag such as v2.1 also publishes them as a GitHub release. Set the same version in build.gradle.kts first.
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    name: Mac app and jar
+    runs-on: macos-latest   # Apple silicon: builds the Swift MobileCLIP helper and an arm64 app
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "25"
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Build
+        run: ./gradlew build macApp
+      - name: Zip the app
+        run: |
+          mkdir -p build/upload
+          ditto -c -k --keepParent "build/dist/macos/Corel Gallery.app" "build/upload/Corel-Gallery-macOS.zip"
+          cp build/libs/CorelGallery.jar build/upload/
+      - uses: actions/upload-artifact@v7
+        with:
+          name: macos
+          path: build/upload/
+          if-no-files-found: error
+
+  windows:
+    name: Windows exe
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "25"
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Build
+        run: ./gradlew.bat windowsExe
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows
+          path: build/dist/windows/CorelGallery.exe
+          if-no-files-found: error
+
+  release:
+    name: GitHub release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [macos, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release create "$GITHUB_REF_NAME" artifacts/* --title "$GITHUB_REF_NAME" --generate-notes --verify-tag
