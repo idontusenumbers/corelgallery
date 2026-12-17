@@ -1,6 +1,8 @@
-# <img src="src/main/resources/gallery/ui/icon.png" width="64" height="64" alt=""> Corel Gallery
+ <img src="src/main/resources/gallery/ui/icon.png" width="256" height="256" alt="">
 
-A modern replacement for the browser that came with Corel Gallery 1,000,000 for Windows 95. An unofficial fan project, not affiliated with or endorsed by Corel.
+# Corel Gallery
+
+A cross-platform replacement for the browser that came with Corel Gallery 1,000,000 for Windows 95. An unofficial fan project, not affiliated with or endorsed by Corel.
 
 Vibe coded with Claude.
 
