@@ -4,7 +4,9 @@ plugins {
 }
 
 group = "gallery"
-version = "2.1"
+// The version shown to users and compared by the update check. A release build takes it from the tag (the workflow
+// passes -PappVersion=v2.2; the v is dropped), so the tag alone decides it; this default is for local and untagged builds.
+version = providers.gradleProperty("appVersion").map { it.removePrefix("v") }.getOrElse("2.1")
 
 repositories {
     mavenCentral()
@@ -101,7 +103,7 @@ application {
 tasks.jar {
     archiveFileName = "CorelGallery.jar"
     manifest {
-        attributes("Main-Class" to "gallery.Main")
+        attributes("Main-Class" to "gallery.Main", "Implementation-Version" to project.version.toString())
     }
     // one runnable jar: the dependencies go inside it
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
@@ -179,6 +181,7 @@ launch4j {
     copyConfigurable = emptyList<Any>()   // the jar already holds its dependencies
     classpath = emptySet()
     jreMinVersion = "17"
+    jvmOptions = setOf("-Dlaunch4j.exefile=\"%EXEFILE%\"")   // tells the update check which .exe to replace
     downloadUrl = "https://adoptium.net/temurin/releases/?version=21"
     productName = appName
     fileDescription = appName
