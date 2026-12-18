@@ -1,7 +1,8 @@
 # CI: every push to main and every pull request builds the app (and the tools) and keeps the Mac app, the Windows
 # .exe and the jar as downloadable artifacts of the run.
 # CD: pushing a tag such as v2.1 also publishes them as a GitHub release, with the annotated tag's message as its notes
-# (git tag -a v2.1 --cleanup=verbatim -F notes.md). Set the same version in build.gradle.kts first.
+# (git tag -a v2.1 --cleanup=verbatim -F notes.md). The tag sets the version the builds carry (v2.2 builds 2.2), which
+# the app's update check compares with the latest release.
 name: Build
 
 on:
@@ -30,7 +31,9 @@ jobs:
           java-version: "25"
       - uses: gradle/actions/setup-gradle@v6
       - name: Build
-        run: ./gradlew build macApp
+        run: ./gradlew build macApp $VERSION_ARG
+        env:
+          VERSION_ARG: ${{ startsWith(github.ref, 'refs/tags/v') && format('-PappVersion={0}', github.ref_name) || '' }}
       - name: Zip the app
         run: |
           mkdir -p build/upload
@@ -53,7 +56,10 @@ jobs:
           java-version: "25"
       - uses: gradle/actions/setup-gradle@v6
       - name: Build
-        run: ./gradlew.bat windowsExe
+        shell: bash
+        run: ./gradlew.bat windowsExe $VERSION_ARG
+        env:
+          VERSION_ARG: ${{ startsWith(github.ref, 'refs/tags/v') && format('-PappVersion={0}', github.ref_name) || '' }}
       - uses: actions/upload-artifact@v7
         with:
           name: windows

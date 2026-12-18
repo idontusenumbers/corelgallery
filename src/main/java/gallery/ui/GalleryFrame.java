@@ -7,6 +7,7 @@ import gallery.codec.CcxDecoder;
 import gallery.drawing.AnimatedImage;
 import gallery.drawing.Drawing;
 import gallery.export.Exporter;
+import gallery.update.Updater;
 
 import javax.swing.*;
 import javax.swing.border.EmptyBorder;
@@ -159,6 +160,15 @@ public final class GalleryFrame extends JFrame {
         viewMenu.add(dupBox);
         viewMenu.add(cmykMenu);
         bar.add(viewMenu);
+        JMenu helpMenu = new JMenu("Help");
+        JMenuItem updateItem = new JMenuItem("Check for Updates…");
+        updateItem.addActionListener(e -> checkForUpdates(true));
+        helpMenu.add(updateItem);
+        JCheckBoxMenuItem autoUpdate = new JCheckBoxMenuItem("Check for Updates at Startup", PREFS.getBoolean("updateCheck", true));
+        autoUpdate.setToolTipText("Looks for a new release on GitHub once a day when the app starts");
+        autoUpdate.addActionListener(e -> PREFS.putBoolean("updateCheck", autoUpdate.isSelected()));
+        helpMenu.add(autoUpdate);
+        bar.add(helpMenu);
         setJMenuBar(bar);
 
         grid.setLayoutOrientation(JList.HORIZONTAL_WRAP);
@@ -322,6 +332,7 @@ public final class GalleryFrame extends JFrame {
             runSearch();
             startDuplicateScan();
         }
+        SwingUtilities.invokeLater(() -> checkForUpdates(false));   // once the window is showing
     }
 
     /** What each link in the details pane does: href "#n" runs the n-th. */
@@ -1148,6 +1159,112 @@ public final class GalleryFrame extends JFrame {
         t.setEditable(false);
         t.setCaretPosition(0);
         JOptionPane.showMessageDialog(this, new JScrollPane(t), "Disc report", JOptionPane.PLAIN_MESSAGE);
+    }
+
+    // ------------------------------------------------------------------ updates
+
+    /** At most one check or download at a time. */
+    private boolean updateBusy;
+
+    /**
+     * Looks for a newer release on GitHub and offers to install it. Asked for ({@code manual}), it always reports what it
+     * found; at startup it runs at most once a day, only in a built copy, stays quiet on errors and when there is
+     * nothing new, and leaves out a version the user chose to skip.
+     */
+    private void checkForUpdates(boolean manual) {
+        if (updateBusy) return;
+        String current = Updater.currentVersion();
+        Updater.Install install = Updater.install();
+        if (!manual) {
+            long now = System.currentTimeMillis();
+            if (current == null || !PREFS.getBoolean("updateCheck", true)
+                    || now - PREFS.getLong("updateLastCheck", 0) < java.util.concurrent.TimeUnit.HOURS.toMillis(20)) return;
+            PREFS.putLong("updateLastCheck", now);
+        }
+        updateBusy = true;
+        if (manual) status.setText("Checking for updates…");
+        new SwingWorker<Updater.Release, Void>() {
+            protected Updater.Release doInBackground() throws Exception {
+                return Updater.check(current, install == null ? null : install.kind());
+            }
+            protected void done() {
+                updateBusy = false;
+                Updater.Release r;
+                try { r = get(); }
+                catch (Exception e) {
+                    if (manual) {
+                        status.setText(" ");
+                        JOptionPane.showMessageDialog(GalleryFrame.this, "Could not check for updates: " + reason(e),
+                                "Check for Updates", JOptionPane.WARNING_MESSAGE);
+                    }
+                    return;
+                }
+                if (manual) status.setText(" ");
+                if (r == null) {
+                    if (manual) JOptionPane.showMessageDialog(GalleryFrame.this, current == null
+                            ? "This copy runs from the build classes, so it has no version to compare."
+                            : "Corel Gallery " + current + " is the latest version.", "Check for Updates",
+                            JOptionPane.INFORMATION_MESSAGE);
+                    return;
+                }
+                if (!manual && r.version().equals(PREFS.get("updateSkip", ""))) return;
+                offerUpdate(r, current, install);
+            }
+        }.execute();
+    }
+
+    /** Shows what is new in {@code r} and installs it, opens its page, skips it or leaves it for later. */
+    private void offerUpdate(Updater.Release r, String current, Updater.Install install) {
+        boolean inPlace = install != null && r.asset() != null && install.writable();
+        JTextArea notes = new JTextArea(r.notes().isBlank() ? "(No release notes.)" : r.notes().strip(), 14, 60);
+        notes.setEditable(false);
+        notes.setLineWrap(true);
+        notes.setWrapStyleWord(true);
+        notes.setCaretPosition(0);
+        JPanel p = new JPanel(new BorderLayout(0, 8));
+        String have = current == null ? "" : " You have " + current + ".";
+        String how = inPlace ? "" : "<br>This copy cannot be replaced from here, so the download page will open.";
+        p.add(new JLabel("<html><b>Corel Gallery " + r.version() + " is available.</b>" + have + how + "</html>"), BorderLayout.NORTH);
+        p.add(new JScrollPane(notes), BorderLayout.CENTER);
+        String go = inPlace ? "Install and Restart" : "Open Download Page", skip = "Skip This Version", later = "Later";
+        int choice = JOptionPane.showOptionDialog(this, p, "Update Available", JOptionPane.DEFAULT_OPTION,
+                JOptionPane.PLAIN_MESSAGE, null, new Object[]{go, skip, later}, go);
+        if (choice == 1) { PREFS.put("updateSkip", r.version()); return; }
+        if (choice != 0) return;
+        if (!inPlace) {
+            try { Desktop.getDesktop().browse(r.page()); }
+            catch (Exception e) { JOptionPane.showMessageDialog(this, "Open " + r.page() + " to download it."); }
+            return;
+        }
+        installUpdate(r, install);
+    }
+
+    /** Downloads the update with a progress bar in the status bar, puts it in place and restarts into it. */
+    private void installUpdate(Updater.Release r, Updater.Install install) {
+        updateBusy = true;
+        TaskBar bar = new TaskBar("Downloading Corel Gallery " + r.version() + "…");
+        new SwingWorker<Void, Void>() {
+            protected Void doInBackground() throws Exception {
+                Path dir = install.target().toAbsolutePath().getParent();
+                Path file = Updater.download(r.asset(), dir, (done, total) ->
+                        bar.update("Downloading " + r.version() + " (MB)", (int) (done >> 20), (int) (Math.max(total, done) >> 20)));
+                Updater.install(install, file);
+                return null;
+            }
+            protected void done() {
+                bar.close();
+                updateBusy = false;
+                try { get(); }
+                catch (Exception e) {
+                    JOptionPane.showMessageDialog(GalleryFrame.this, "The update could not be installed: " + reason(e)
+                            + "\nYou can download it from " + r.page(), "Update", JOptionPane.WARNING_MESSAGE);
+                    return;
+                }
+                status.setText("Restarting into Corel Gallery " + r.version() + "…");
+                // quit the way closing the window does; the helper opens the new version once this process is gone
+                dispatchEvent(new WindowEvent(GalleryFrame.this, WindowEvent.WINDOW_CLOSING));
+            }
+        }.execute();
     }
 
     private void maybePopup(MouseEvent e, JPopupMenu popup) {
