@@ -1,8 +1,11 @@
 # CI: every push to main and every pull request builds the app (and the tools) and keeps the Mac app, the Windows
 # .exe and the jar as downloadable artifacts of the run.
-# CD: pushing a tag such as v2.1 also publishes them as a GitHub release, with the annotated tag's message as its notes
-# (git tag -a v2.1 --cleanup=verbatim -F notes.md). The tag sets the version the builds carry (v2.2 builds 2.2), which
-# the app's update check compares with the latest release.
+# CD: every push to main is published as a GitHub release, numbered one patch above the latest release (after v2.1:
+# v2.1.1, v2.1.2…), with notes GitHub generates from the commits; "[no release]" in the head commit's message skips it.
+# Pushing a tag such as v2.2 publishes that version instead, with the annotated tag's message as its notes
+# (git tag -a v2.2 --cleanup=verbatim -F notes.md): use one for a new minor or major version, and the automatic
+# releases count on from it. The version goes into the builds, and the app's update check compares it with the
+# latest release.
 name: Build
 
 on:
@@ -17,11 +20,39 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # a newer pull request push replaces a running build; pushes to main and tags each finish, so no release is cut short
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  version:
+    name: Version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      arg: ${{ steps.v.outputs.arg }}
+    steps:
+      - id: v
+        name: Pick the version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          MESSAGE: ${{ github.event.head_commit.message }}
+        run: |
+          v=
+          if [[ $GITHUB_REF == refs/tags/v* ]]; then
+            v=${GITHUB_REF_NAME#v}
+          elif [[ $GITHUB_EVENT_NAME == push && $GITHUB_REF == refs/heads/main && $MESSAGE != *"[no release]"* ]]; then
+            last=$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name 2>/dev/null || echo v0.0)
+            IFS=. read -r major minor patch <<<"${last#v}"
+            v="${major:-0}.${minor:-0}.$(( ${patch:-0} + 1 ))"
+          fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "arg=${v:+-PappVersion=$v}" >> "$GITHUB_OUTPUT"
+          echo "Version: ${v:-none (not a release)}"
+
   macos:
     name: Mac app and jar
+    needs: version
     runs-on: macos-latest   # Apple silicon: builds the Swift MobileCLIP helper and an arm64 app
     steps:
       - uses: actions/checkout@v7
@@ -33,7 +64,7 @@ jobs:
       - name: Build
         run: ./gradlew build macApp $VERSION_ARG
         env:
-          VERSION_ARG: ${{ startsWith(github.ref, 'refs/tags/v') && format('-PappVersion={0}', github.ref_name) || '' }}
+          VERSION_ARG: ${{ needs.version.outputs.arg }}
       - name: Zip the app
         run: |
           mkdir -p build/upload
@@ -47,6 +78,7 @@ jobs:
 
   windows:
     name: Windows exe
+    needs: version
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
@@ -59,7 +91,7 @@ jobs:
         shell: bash
         run: ./gradlew.bat windowsExe $VERSION_ARG
         env:
-          VERSION_ARG: ${{ startsWith(github.ref, 'refs/tags/v') && format('-PappVersion={0}', github.ref_name) || '' }}
+          VERSION_ARG: ${{ needs.version.outputs.arg }}
       - uses: actions/upload-artifact@v7
         with:
           name: windows
@@ -68,8 +100,8 @@ jobs:
 
   release:
     name: GitHub release
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: [macos, windows]
+    if: needs.version.outputs.version != ''
+    needs: [version, macos, windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -82,13 +114,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
-          # the notes are the annotated tag's message (a lightweight tag has none, so GitHub's generated notes are used)
-          ref=$(gh api "repos/$GH_REPO/git/ref/tags/$GITHUB_REF_NAME")
-          if [ "$(jq -r .object.type <<<"$ref")" = tag ]; then
-            gh api "repos/$GH_REPO/git/tags/$(jq -r .object.sha <<<"$ref")" --jq .message > notes.md
-            notes=(--notes-file notes.md)
+          if [[ $GITHUB_REF == refs/tags/* ]]; then
+            # the notes are the annotated tag's message (a lightweight tag has none, so GitHub's generated notes are used)
+            ref=$(gh api "repos/$GH_REPO/git/ref/tags/$GITHUB_REF_NAME")
+            if [ "$(jq -r .object.type <<<"$ref")" = tag ]; then
+              gh api "repos/$GH_REPO/git/tags/$(jq -r .object.sha <<<"$ref")" --jq .message > notes.md
+              notes=(--notes-file notes.md)
+            else
+              notes=(--generate-notes)
+            fi
+            gh release create "$GITHUB_REF_NAME" artifacts/* --title "$GITHUB_REF_NAME" "${notes[@]}" --verify-tag
           else
-            notes=(--generate-notes)
+            # a push to main: the release creates its tag on this commit (a tag made with this token starts no new run)
+            gh release create "v$VERSION" artifacts/* --title "v$VERSION" --target "$GITHUB_SHA" --generate-notes
           fi
-          gh release create "$GITHUB_REF_NAME" artifacts/* --title "$GITHUB_REF_NAME" "${notes[@]}" --verify-tag
