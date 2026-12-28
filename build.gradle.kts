@@ -1,3 +1,7 @@
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.UUID
+
 plugins {
     application
     id("edu.sc.seis.launch4j") version "4.0.0"   // wraps the jar in a Windows .exe; works on any system
@@ -169,6 +173,21 @@ val macApp = tasks.register<Exec>("macApp") {
         // the modules the app uses (jdeps --print-module-deps), keeping the runtime small
         "--add-modules", "java.base,java.desktop,java.logging,java.prefs",
     )
+    // jpackage's stock launcher has the same Mach-O UUID in every app built with the same JDK, and macOS's Local
+    // Network privacy tells apps apart by that UUID, so other jpackage apps were mistaken for this one. Give the
+    // launcher its own UUID, derived from the bundle ID so it stays the same across rebuilds, then re-sign (editing
+    // the launcher breaks jpackage's signature): the runtime first, since codesign --deep doesn't reach it.
+    val appDir = File(dest, "$appName.app")
+    val launcher = File(appDir, "Contents/MacOS/$appName")
+    doLast {
+        val uuid = UUID.nameUUIDFromBytes("gallery.CorelGallery launcher".toByteArray())
+        MachO.setMachOUuid(launcher, uuid)
+        for (target in listOf(File(appDir, "Contents/runtime"), appDir)) {
+            val process = ProcessBuilder("codesign", "--force", "--deep", "--timestamp=none", "--sign", "-", target.path)
+                .inheritIO().start()
+            check(process.waitFor() == 0) { "codesign failed for $target" }
+        }
+    }
 }
 
 launch4j {
@@ -202,4 +221,33 @@ tasks.register("dist") {
     group = "distribution"
     description = "Builds the Mac app and the Windows .exe into build/dist"
     dependsOn(macApp, windowsExe)
+}
+
+/** An object, not a top-level function: the configuration cache cannot keep script references in task actions. */
+object MachO {
+    /** Sets the UUID (LC_UUID) of a Mach-O executable, thin or universal, in place. */
+    fun setMachOUuid(file: File, uuid: UUID) {
+        val bytes = file.readBytes()
+        val uuidBytes = ByteBuffer.allocate(16).putLong(uuid.mostSignificantBits).putLong(uuid.leastSignificantBits).array()
+        fun patchThin(start: Int) {
+            val header = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+            check(header.getInt(start) == 0xFEEDFACF.toInt()) { "$file: not a 64-bit Mach-O" }
+            var offset = start + 32 // past mach_header_64
+            repeat(header.getInt(start + 16)) { // ncmds
+                if (header.getInt(offset) == 0x1B) { // LC_UUID
+                    System.arraycopy(uuidBytes, 0, bytes, offset + 8, 16)
+                    return
+                }
+                offset += header.getInt(offset + 4) // cmdsize
+            }
+            error("$file: no LC_UUID")
+        }
+        val fat = ByteBuffer.wrap(bytes) // fat headers are big-endian
+        if (fat.getInt(0) == 0xCAFEBABE.toInt()) {
+            repeat(fat.getInt(4)) { i -> patchThin(fat.getInt(8 + i * 20 + 8)) } // each fat_arch's offset
+        } else {
+            patchThin(0)
+        }
+        file.writeBytes(bytes)
+    }
 }
